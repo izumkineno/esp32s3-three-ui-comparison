@@ -1,0 +1,54 @@
+# mirui 单帧耗时构成（条形基准）
+
+> 适用范围：`targets/esp32s3`（mirui 版）条形测试页 release 稳态的 `FrameTimings` 阶段拆分与深挖子项。
+> 事实出处：[fps-optimization-mirui-slint.md](fps-optimization-mirui-slint.md)，测试于 2026-12-19（板上实测，已验证）。环形测试页搁置，不在本图范围内。
+
+顶层数值为 release 最终稳态（wall ~13.73 ms）；深挖小项来自探针期分段计时（对应阶段的旧基线），未在 release 下逐项复测，仅表示构成比例而非与顶层相加。
+
+```mermaid
+flowchart LR
+    W["mirui 条形测试页单帧<br/>wall 13.73 ms（release 稳态）"]
+
+    subgraph PHASE["阶段拆分（ms · 占 wall）"]
+        R["render<br/>3.39 ms · 24.7%"]
+        L["layout<br/>2.79 ms · 20.3%"]
+        I["input<br/>2.55 ms · 18.6%"]
+        F["flush<br/>1.59 ms · 11.6%<br/>112×64B 分块 SPI 推送（无 DMA）"]
+        SE["seed_prev<br/>0.89 ms · 6.5%"]
+        S["systems<br/>0.66 ms · 4.8%"]
+        G["间隙 / 其他<br/>~1.86 ms · 13.5%"]
+    end
+    W --> R & L & I & F & SE & S & G
+
+    subgraph RD["render 深挖（探针期 4.8–5.5 ms）"]
+        R1["draw_prepared_region ~3.2 ms（~75%）"]
+        R2["visible_paint_coverage ~1.1 ms"]
+        R3["render_views 1.4–2.0 ms<br/>view.paint ×4 / FPS 字形偶发 11.3 ms"]
+        R4["其余：clear 0.23 · output_prepare 0.18<br/>prep 0.10 · make 0.30 · after 0.05"]
+    end
+    R --> R1
+    R1 --> R2 & R3 & R4
+
+    subgraph LD["layout 深挖（探针期，命中门控后约 3.55 ms）"]
+        L1["头部 reset / invalidate ~0.39 ms"]
+        L2["dirty 预检双行走 ~0.74 ms"]
+        L3["快照协调 ~0.66 ms<br/>其中文本布局 0.27 ms"]
+        L4["collect_dirty_walk 1.44–1.71 ms"]
+        L5["hit 几何更新 0.53 ms<br/>（门控前 1.05 ms）"]
+        L6["杂项 <0.2 ms"]
+    end
+    L --> L1 & L2 & L3 & L4 & L5 & L6
+
+    subgraph ID["input 深挖（探针期 3.3 ms）"]
+        I1["绑定刷新 demand-flush ~2.2 ms<br/>effect 求值 + 标脏插入"]
+        I2["~11 次空转 prepare ~0.35 ms"]
+        I3["CST816 I2C 读 ~0.75 ms"]
+    end
+    I --> I1 & I2 & I3
+```
+
+## 结论
+
+- 最大单项为 render（3.39 ms）与 layout（2.79 ms），均为 mirui presented-op 框架固定成本，应用层无开关。
+- render 成本在 `draw_prepared_region` 的树遍历/覆盖计算/`view.paint` 分发，不在像素光栅化（填充走对齐 memcpy 快路径）。
+- 应用层唯一可动的剩余项是 flush（GDMA 异步推送可再省 ~1ms），当前未实施。

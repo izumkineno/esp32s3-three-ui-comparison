@@ -1,0 +1,41 @@
+# docs 索引
+
+本目录（`wsesp32-rs/docs/`）全部文档的清单与阅读路径。新增文档时必须在本索引登记一行（见文末规则），保证索引始终与目录内容一致。
+
+## 文档清单
+
+| 文档 | 主题 | 何时读 |
+| --- | --- | --- |
+| [index.md](index.md) | 本索引：全目录清单、阅读顺序、新增登记规则 | 找资料时先看这里 |
+| [ESP32-S3-Touch-LCD-1.85C-hardware.md](ESP32-S3-Touch-LCD-1.85C-hardware.md) | 板级硬件事实：芯片/存储、ST77916 QSPI 屏与 CST816 触摸、引脚总表、电源/音频/存储、官方资料链接、本地 Demo 驱动位置 | 任何板级开发前；查引脚、外设地址、驱动出处 |
+| [mirui-guide.md](mirui-guide.md) | mirui UI 库调研：workspace 结构与 crate 地图、依赖配方、`#[compose]`/`ui!` 用法、状态/事件/主题/控件/字体、ESP32-S3 移植适配与注意事项清单 | 决定技术栈、写第一个界面、往板上移植 UI 时 |
+| [fps-optimization-mirui-slint.md](fps-optimization-mirui-slint.md) | 帧率优化记录：条形基准下 mirui（paint-only 条带、TP_INT 门控、脏矩形增量推送）与 Slint（`[SPHASE]` 分阶段分布）的过程、实测结果与未实施候选 | 复盘帧率结论、重启环形或 DMA/Slint 免布局改造时 |
+| [mirui-frame-timing.md](mirui-frame-timing.md) | mirui 单帧耗时 Mermaid 图：release 稳态阶段拆分（input/systems/layout/render/flush/seed/wall）与 layout/render/input 深挖子项 | 需要一眼看清 mirui 时间花在哪、评估下一步优化杠杆时 |
+| [three-ui-bar-benchmark.md](three-ui-bar-benchmark.md) | 三套 UI 框架（mirui / Slint / embedded-graphics）条形进度条 FPS 测试对比：整体 FPS/CPU/内存/体积与内部阶段/渲染/输入参数 | 横向比较三套 UI、查内部渲染/输入/推送参数或规划 embedded-graphics 优化时 |
+| [three-ui-complex-benchmark.md](three-ui-complex-benchmark.md) | 三套 UI 框架复杂画面上限对比：统一复杂测试页（整页动画）实测排序反转、框架成本缩放、flush 硬地板、mirui 工具链 ICE 与选型速查 | 决定复杂界面用哪个框架、评估全屏动画帧率上限时 |
+
+## 推荐阅读顺序
+
+1. **硬件文档** —— 先确认板子是什么（ESP32-S3R8、360×360 QSPI 触摸屏、引脚占用），后续所有移植决策都以它为事实源。
+2. **mirui 指南前半（§1–§3）** —— 了解 mirui 的结构与桌面端用法，先在 PC 上把共享 UI 库跑起来。
+3. **mirui 指南后半（§4–§7）** —— ESP32-S3 适配差距、必须自备的宿主契约（分配器/时钟/触摸/字体）、坑清单与落地顺序。
+4. **性能优化记录（选读）** —— 已跑通基础界面、需要复盘或继续优化帧率时，读优化记录确认当前上限与未实施候选（DMA、Slint transform 免布局等）。
+
+## 上游参考（不在本目录内）
+
+mirui 源码与官方文档位于 `E:\Code\ESP32\mirui`（引用路径均为该仓内相对路径）：
+
+| 资源 | 位置 | 用途 |
+| --- | --- | --- |
+| 官方中文文档 | `mirui/docs/zh/`（quickstart、porting、logging-features、widgets、composition、state-management、typography 等） | API 与移植细节的权威出处，mirui-guide §6 有按篇索引 |
+| 官方教程示例 | `mirui/docs/examples/first-app/` | 7 章任务清单教程成品，共享库 + 多端入口的参考结构 |
+| 演示画廊 | `mirui/gallery/examples/`（40+ demo） | 查单个控件/效果的真实用法 |
+| 板级示例（外部仓） | `W-Mai/mirui-examples` 的 `esp32c3-animation` 等 | ESP32 点屏参考（C3/SPI，S3 需自行适配，见 mirui-guide §4.1） |
+| 脚手架（外部仓） | `W-Mai/mirui-templates` | `cargo generate` 生成 desktop/esp32c3/workspace 等工程骨架 |
+
+## 新增文档登记规则
+
+1. 新文档落入本目录后，立即在上面「文档清单」表增加一行：相对链接、主题一句话、何时读。
+2. 若它改变推荐阅读路径，同步更新「推荐阅读顺序」。
+3. 每篇文档 H1 标题与正文首段说明适用范围与事实出处（硬件参数注明来源与日期，移植结论注明验证状态：已验证 / `[待验证]`）。
+4. 文档间用相对路径互链，不要写本机绝对路径（硬件文档中指向本地 Demo 包的绝对位置属事实引用，按原文保留）。
