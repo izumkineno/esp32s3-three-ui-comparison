@@ -1,0 +1,11 @@
+[package]
+name = "wsesp32-app"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+
+[dependencies]
+mirui.workspace = true
+
+[dev-dependencies]
+critical-section = { version = "1.2", features = ["std"] }
