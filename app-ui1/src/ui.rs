@@ -645,14 +645,14 @@ pub(crate) fn bar_digits_render(view: component!(), digits: res!(DigitCache), th
             }
         }};
     }
-    let fps_v = view.fps.to_int().clamp(0, 99) as usize;
-    let ndigits = if fps_v >= 10 { 2 } else { 1 };
+    let fps_v = view.fps.to_int().clamp(0, 999) as usize;
+    let ndigits = if fps_v >= 100 { 3 } else if fps_v >= 10 { 2 } else { 1 };
     let total_w = ndigits as i32 * 60 - 10;
     let start_x = (256 - total_w) / 2;
     fill_rect!(start_x, 0, total_w, 70, bg, 0);
     let mut dx = x0 + start_x;
     for i in 0..ndigits {
-        let d = if ndigits == 2 && i == 0 { fps_v / 10 } else { fps_v % 10 };
+        let d = (fps_v / 10usize.pow((ndigits - 1 - i) as u32)) % 10;
         if let Ok(texture) = Texture::from_ref(digits.tex(d), DIGIT_W as u16, DIGIT_H as u16, ColorFormat::RGB565Swapped) {
             paint.draw(&DrawCommand::Blit {
                 pos: Point { x: Fixed::from_int(dx), y: Fixed::from_int(y0) },

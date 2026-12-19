@@ -21,6 +21,17 @@
 //! vsync-less transport, so the theoretical mid-flush tear is
 //! accepted in exchange for halving framebuffer PSRAM (259,200 B).
 //!
+//! S3 flush diff-skip: a second PSRAM buffer (`shadow`, another
+//! 259,200 B) retains the last successfully flushed bytes, gated by
+//! per-64B-block validity bits (`shadow_valid`, PSRAM). `flush`
+//! memcmps the pushed rect block-by-block against the shadow and,
+//! when a small changed bounding box suffices, writes only that
+//! box; the shadow is updated ONLY after a successful write, so a
+//! failed flush leaves it stale and mirui's retry re-sends. There
+//! is no fullscreen-clear hook on this surface: a clear is drawn
+//! into the framebuffer by the renderer and reaches `flush` as
+//! dirty rects, whose bytes the scan compares directly.
+//!
 //! Cache-coherence invariant (plan §4.2 / Step 5): v1 transport is
 //! CPU-driven blocking SPI with NO DMA channel, so the CPU reads
 //! cache-coherent memory directly and no Clean D-Cache is required. If
@@ -79,10 +90,46 @@ const BUTTON_ZONE_Y0: u16 = 272;
 /// One framebuffer: 360*360*2 = 259,200 bytes, RGB565Swapped.
 pub const FB_LEN: usize = display::LCD_WIDTH * display::LCD_HEIGHT * 2;
 
-/// Full-frame chunk count used to scale a measured rect flush time into
-/// the `full_est` B2-trigger estimate (plan Step 3 instrumentation:
-/// `full_est` = rect time * 4050 / rect chunks; a scaled extrapolation,
-/// not a measured full-frame time).
+/// Framebuffer row stride in bytes (RGB565, 2 B/px; mirrors the
+/// `row_stride` walk in `display::write_window`).
+const ROW_STRIDE_BYTES: usize = display::LCD_WIDTH * 2;
+
+/// Diff-scan block size in bytes: `display.rs` streams rows in
+/// <= 64 B SPI chunks (`SPI_CHUNK_BYTES`, the esp-hal FIFO limit);
+/// the S3 scan compares the pushed rect in the same 64 B
+/// granularity (absolute row blocks, so validity survives rects
+/// pushed at different origins).
+const SCAN_CHUNK_BYTES: usize = 64;
+
+/// 64 B blocks per framebuffer row (720 B -> 11 full blocks + one
+/// trailing 16 B block).
+const BLOCKS_PER_ROW: usize =
+    (ROW_STRIDE_BYTES + SCAN_CHUNK_BYTES - 1) / SCAN_CHUNK_BYTES;
+
+/// `shadow_valid` storage: one bit per scan block,
+/// ceil(12 * 360 / 64) = 68 words = 544 B, PSRAM in `new`.
+const SHADOW_VALID_WORDS: usize =
+    (BLOCKS_PER_ROW * display::LCD_HEIGHT + 63) / 64;
+const SHADOW_VALID_BYTES: usize = SHADOW_VALID_WORDS * 8;
+
+/// Per-rect 64 B chunk count as pushed by `display::write_window`:
+/// per row, ceil(row bytes / 64). Used for the `FLUSH_MS` scanned /
+/// pushed accounting and the `full_est` scaling denominator.
+fn rect_chunks(area: PhysicalRect) -> u64 {
+    (area.height() as u64) * ((area.width() as u64 * 2 + 63) / 64)
+}
+
+/// Byte range `[lo, hi)` of scan block `k` within a framebuffer row
+/// (the last block is the short 16 B tail).
+fn block_range(k: usize) -> (usize, usize) {
+    let lo = k * SCAN_CHUNK_BYTES;
+    (lo, (lo + SCAN_CHUNK_BYTES).min(ROW_STRIDE_BYTES))
+}
+
+/// Full-frame chunk count used to scale a measured scanned-area
+/// flush time into the `full_est` B2-trigger estimate (plan Step 3
+/// instrumentation: `full_est` = write time * 4050 / scanned
+/// chunks; a scaled extrapolation, not a measured full-frame time).
 const FULL_FRAME_CHUNKS: u64 = 4050;
 
 const FLUSH_LOG_INTERVAL_US: u64 = 1_000_000;
@@ -90,9 +137,10 @@ const FLUSH_LOG_INTERVAL_US: u64 = 1_000_000;
 #[repr(C, align(32))]
 struct AlignedFb(pub [u8; FB_LEN]);
 
-/// Allocates one zeroed, 32 B-aligned framebuffer from the heap
-/// (PSRAM by size; see module docs). Never constructs `AlignedFb` by
-/// value. The allocation is intentionally never freed.
+/// Allocates one zeroed, 32 B-aligned `FB_LEN` block from the heap
+/// (PSRAM by size; see module docs): the framebuffer and its S3
+/// shadow copy. Never constructs `AlignedFb` by value. The
+/// allocation is intentionally never freed.
 ///
 /// # Safety (internal)
 /// `alloc_zeroed` returns unique, zeroed storage valid for `layout`
@@ -109,6 +157,31 @@ fn alloc_framebuffer() -> &'static mut AlignedFb {
     unsafe { &mut *(ptr as *mut AlignedFb) }
 }
 
+/// Allocates the zeroed `shadow_valid` bitset from PSRAM via
+/// `alloc_caps(External)` — at 544 B a plain `alloc_zeroed` could
+/// land in internal DRAM (same forced-External pattern as the ui1
+/// digit backing in `main.rs`). All bits clear at boot: every
+/// scan block starts invalid, so the first flush touching a block
+/// always writes it. Intentionally never freed.
+///
+/// # Safety (internal)
+/// As `alloc_framebuffer`: unique, zeroed storage valid for
+/// `layout` (or null); the returned `&'static mut` is the sole
+/// accessor and lives for the process lifetime.
+fn alloc_shadow_valid() -> &'static mut [u64; SHADOW_VALID_WORDS] {
+    let layout =
+        Layout::from_size_align(SHADOW_VALID_BYTES, 32).expect("SURFACE: shadow-valid layout");
+    let ptr = unsafe {
+        esp_alloc::HEAP.alloc_caps(esp_alloc::MemoryCapability::External.into(), layout)
+    };
+    assert!(
+        !ptr.is_null(),
+        "SURFACE: shadow-valid alloc_caps returned null (PSRAM heap registered before surface?)"
+    );
+    assert_eq!(ptr as usize % 32, 0, "SURFACE: shadow-valid not 32B aligned");
+    unsafe { &mut *(ptr as *mut [u64; SHADOW_VALID_WORDS]) }
+}
+
 /// Tier-2 board surface: single PSRAM framebuffer presented through
 /// the blocking QSPI display, polled CST816S touch in, LEDC backlight
 /// cycled on touch release.
@@ -117,6 +190,13 @@ pub struct BoardSurface {
     touch: Cst816Touch<'static>,
     backlight: Backlight<'static>,
     buffer: &'static mut AlignedFb,
+    /// S3 shadow: PSRAM copy of the last successfully flushed
+    /// bytes (259,200 B, same allocation pattern as `buffer`).
+    shadow: &'static mut AlignedFb,
+    /// Per-scan-block validity bits for `shadow` (bit
+    /// `row * BLOCKS_PER_ROW + k`); clear = the block's shadow
+    /// bytes are unknown/stale, so the block counts as changed.
+    shadow_valid: &'static mut [u64; SHADOW_VALID_WORDS],
     pending_events: [Option<InputEvent>; 8],
     event_head: usize,
     event_len: usize,
@@ -133,8 +213,9 @@ pub struct BoardSurface {
 }
 
 impl BoardSurface {
-    /// Allocates the one PSRAM framebuffer (+ placement assert) and
-    /// logs the one-time `SURFACE buffer_count=1` boot line. Backlight
+    /// Allocates the PSRAM framebuffer, S3 shadow buffer, and
+    /// shadow-valid bitset (each with its placement assert) and
+    /// logs the one-time `SURFACE buffer_count=1` boot lines. Backlight
     /// is already at its 100 % init duty (tier 0, `backlight::init`), so
     /// the first tap cycles 100 % -> 50 %.
     ///
@@ -166,11 +247,41 @@ impl BoardSurface {
             drop
         );
 
+        // S3 shadow + validity bits, measured/asserted separately
+        // so the framebuffer drop-band assert/log above stay
+        // byte-identical and every PSRAM placement is pinned on
+        // its own (a shadow landing in internal DRAM fails loudly
+        // here instead of silently never matching the panel).
+        let shadow_before =
+            esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::External.into());
+        let shadow = alloc_framebuffer();
+        let shadow_valid = alloc_shadow_valid();
+        let shadow_after =
+            esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::External.into());
+        let shadow_drop = shadow_before.saturating_sub(shadow_after);
+        let shadow_bytes = FB_LEN + SHADOW_VALID_BYTES;
+        assert!(
+            (shadow_bytes..=shadow_bytes + 4096).contains(&shadow_drop),
+            "SURFACE: shadow placement drop {} outside [{}..={}] (PSRAM heap?)",
+            shadow_drop,
+            shadow_bytes,
+            shadow_bytes + 4096
+        );
+        esp_println::println!(
+            "[INFO][{}] SURFACE shadow_len={} shadow_valid_bytes={} psram_drop={}",
+            module_path!(),
+            FB_LEN,
+            SHADOW_VALID_BYTES,
+            shadow_drop
+        );
+
         Self {
             display,
             touch,
             backlight,
             buffer: fb,
+            shadow,
+            shadow_valid,
             pending_events: [const { None }; 8],
             event_head: 0,
             event_len: 0,
@@ -212,6 +323,44 @@ impl BoardSurface {
         self.event_len -= 1;
         event
     }
+
+    /// S3: copies `rect` from the framebuffer into the shadow and
+    /// marks every scan block fully covered by the rect valid.
+    /// Called ONLY after `write_window(rect)` succeeded, so the
+    /// shadow never claims bytes the panel did not receive; edge
+    /// blocks only partially covered keep their previous bit
+    /// (conservative: a later flush re-sends them).
+    fn copy_to_shadow(&mut self, rect: PhysicalRect) {
+        if rect.is_empty() {
+            return;
+        }
+        let x0 = rect.x() as usize;
+        let y0 = rect.y() as usize;
+        let w = rect.width() as usize;
+        let h = rect.height() as usize;
+        let seg_lo = x0 * 2;
+        let seg_hi = seg_lo + w * 2;
+        {
+            let fb = &self.buffer.0;
+            let shadow = &mut self.shadow.0;
+            for row in 0..h {
+                let start = (y0 + row) * ROW_STRIDE_BYTES + seg_lo;
+                shadow[start..start + w * 2].copy_from_slice(&fb[start..start + w * 2]);
+            }
+        }
+        let first_k = seg_lo / SCAN_CHUNK_BYTES;
+        let last_k = (seg_hi - 1) / SCAN_CHUNK_BYTES;
+        for row in 0..h {
+            let y = y0 + row;
+            for k in first_k..=last_k {
+                let (blk_lo, blk_hi) = block_range(k);
+                if blk_lo >= seg_lo && blk_hi <= seg_hi {
+                    let bit = y * BLOCKS_PER_ROW + k;
+                    self.shadow_valid[bit >> 6] |= 1u64 << (bit & 63);
+                }
+            }
+        }
+    }
 }
 
 impl InspectCaches for BoardSurface {}
@@ -251,28 +400,130 @@ impl Surface for BoardSurface {
         if area.is_empty() {
             return Ok(());
         }
+        debug_assert!(
+            area.x() as u32 + area.width() as u32 <= PHYS_W as u32
+                && area.y() as u32 + area.height() as u32 <= PHYS_H as u32,
+            "SURFACE: flush area outside panel bounds"
+        );
 
-        let fb = &self.buffer.0;
+        let x0 = area.x() as usize;
+        let y0 = area.y() as usize;
+        let w = area.width() as usize;
+        let h = area.height() as usize;
+        let scanned_chunks = rect_chunks(area);
+        let scanned_bytes = w * h * 2;
+
+        // S3 scan: memcmp the pushed rect against the shadow in
+        // 64 B blocks (the chunk size display.rs streams, per
+        // row, at ROW_STRIDE_BYTES). A block counts as changed
+        // when its validity bit is clear (never successfully
+        // pushed, or only partially covered by an earlier bbox
+        // write) or its bytes differ. The changed bbox + byte
+        // count drive the write decision below; any doubt
+        // (invalid bit, unrepresentable bbox) only ever widens
+        // the write back toward the legacy full-area one.
+        let mut changed_bytes = 0usize;
+        let mut bbox: Option<(usize, usize, usize, usize)> = None;
+        {
+            let fb = &self.buffer.0;
+            let shadow = &self.shadow.0;
+            for row in 0..h {
+                let y = y0 + row;
+                let seg_lo = x0 * 2;
+                let seg_hi = seg_lo + w * 2;
+                let row_base = y * ROW_STRIDE_BYTES;
+                let first_k = seg_lo / SCAN_CHUNK_BYTES;
+                let last_k = (seg_hi - 1) / SCAN_CHUNK_BYTES;
+                for k in first_k..=last_k {
+                    let (blk_lo, blk_hi) = block_range(k);
+                    let lo = blk_lo.max(seg_lo);
+                    let hi = blk_hi.min(seg_hi);
+                    let bit = y * BLOCKS_PER_ROW + k;
+                    let valid = (self.shadow_valid[bit >> 6] >> (bit & 63)) & 1 == 1;
+                    if !valid
+                        || fb[row_base + lo..row_base + hi]
+                            != shadow[row_base + lo..row_base + hi]
+                    {
+                        changed_bytes += hi - lo;
+                        let px_lo = lo / 2;
+                        let px_hi = hi / 2;
+                        bbox = Some(match bbox {
+                            None => (px_lo, y, px_hi, y + 1),
+                            Some((bx0, by0, bx1, by1)) => (
+                                bx0.min(px_lo),
+                                by0.min(y),
+                                bx1.max(px_hi),
+                                by1.max(y + 1),
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+
+        // Write decision: nothing changed -> skip SPI entirely
+        // (every block was valid and byte-equal, so the panel
+        // already shows these bytes); changed bytes >= 7/8 of
+        // the scanned area -> legacy full-area write (a bbox
+        // would save < 1/8 of the SPI time); otherwise a single
+        // bbox write. `t0` still brackets only the write, as
+        // before S3 (the scan is CPU-side PSRAM memcmp).
         let t0 = Instant::now();
-        let result = self.display.write_window(area, fb);
+        let (write_rect, pushed_chunks) = if changed_bytes == 0 {
+            (None, 0)
+        } else if changed_bytes * 8 >= scanned_bytes * 7 {
+            (Some(area), scanned_chunks)
+        } else {
+            match bbox {
+                Some((bx0, by0, bx1, by1)) => match PhysicalRect::new(
+                    bx0 as u16,
+                    by0 as u16,
+                    (bx1 - bx0) as u16,
+                    (by1 - by0) as u16,
+                ) {
+                    Some(rect) => (Some(rect), rect_chunks(rect)),
+                    None => (Some(area), scanned_chunks),
+                },
+                None => (Some(area), scanned_chunks),
+            }
+        };
+        let result = match write_rect {
+            Some(rect) => {
+                let fb = &self.buffer.0;
+                self.display.write_window(rect, fb)
+            }
+            None => Ok(()),
+        };
         let dt_us = Instant::now().duration_since_epoch().as_micros()
             - t0.duration_since_epoch().as_micros();
 
         match result {
             Ok(()) => {
+                // Shadow update ONLY here, after a successful
+                // write: a partial SPI error leaves the shadow
+                // untouched (no partial marking either), so the
+                // stale bytes still compare as changed and
+                // mirui's retry re-sends them.
+                if let Some(rect) = write_rect {
+                    self.copy_to_shadow(rect);
+                }
                 // FLUSH_MS instrumentation (plan Step 3): at most one
                 // aggregate line per second. `full_est` scales this
-                // rect's measured time by FULL_FRAME_CHUNKS / chunks.
+                // write's measured time by FULL_FRAME_CHUNKS /
+                // scanned chunks; `chunks` reports what was actually
+                // pushed (0 on a diff-skip, bbox chunks on a bbox
+                // write, scanned chunks on a legacy write).
                 let now_us = t0.duration_since_epoch().as_micros();
                 if now_us >= self.last_flush_log_us + FLUSH_LOG_INTERVAL_US {
                     self.last_flush_log_us = now_us;
-                    let chunks = (area.height() as u64) * ((area.width() as u64 * 2 + 63) / 64);
-                    let full_est_us = dt_us.saturating_mul(FULL_FRAME_CHUNKS) / chunks.max(1);
+                    let full_est_us =
+                        dt_us.saturating_mul(FULL_FRAME_CHUNKS) / scanned_chunks.max(1);
                     esp_println::println!(
-                        "FLUSH_MS last={}ms full_est={}ms chunks={}",
+                        "FLUSH_MS last={}ms full_est={}ms chunks={} scanned={}",
                         dt_us / 1000,
                         full_est_us / 1000,
-                        chunks
+                        pushed_chunks,
+                        scanned_chunks
                     );
                 }
                 Ok(())
@@ -282,6 +533,7 @@ impl Surface for BoardSurface {
                 // indistinguishable from a byte-order fault (plan §4.1).
                 // `PhysicalRect` has no `byte_len()` (mirui
                 // types/physical_rect.rs); RGB565 bytes = w*h*2.
+                // The shadow is deliberately NOT updated (see Ok arm).
                 let byte_len = area.width() as usize * area.height() as usize * 2;
                 esp_println::println!(
                     "[WARN][{}] FLUSH_ERR area={:?} len={} err={:?}",
