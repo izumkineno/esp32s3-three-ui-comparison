@@ -1,0 +1,366 @@
+// System-resource monitor dashboard for the round 360x360 panel,
+// with a dedicated FPS test page.
+//
+// Layout mirrors the mirui dashboard (app/src/ui.rs): fixed 230 px
+// page area (52 px side padding, 256 px column) holding either the
+// dashboard page (title, big uptime clock, divider, one label/value
+// row + progress bar per metric) or the FPS test page (big FPS
+// number, frame time, ping-pong animation bar), vertically centred
+// in the circular safe area. The FPS TEST / DASHBOARD button under
+// the page area toggles `high-refresh`; in test mode the main loop
+// drives `anim-pct` every frame, forcing continuous redraws so the
+// measured FPS reflects the real present rate. All display strings
+// and bar fractions are formatted on the Rust side (lib.rs `apply`).
+
+component Metric inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <float> frac;
+
+    spacing: 2px;
+    HorizontalLayout {
+        alignment: space-between;
+        Text {
+            text: label;
+            color: #e8e8ee;
+            font-size: 13px;
+        }
+        Text {
+            text: value;
+            color: #e8e8ee;
+            font-size: 13px;
+        }
+    }
+    Rectangle {
+        height: 6px;
+        background: #33333f;
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * frac;
+            height: parent.height;
+            background: #4da3ff;
+        }
+    }
+}
+
+export component Dashboard inherits Window {
+    width: 360px;
+    height: 360px;
+    background: #17171d;
+
+    in property <string> uptime-text;
+    in property <string> cpu0-text;
+    in property <float> cpu0-frac;
+    in property <string> cpu1-text;
+    in property <float> cpu1-frac;
+    in property <string> heap-text;
+    in property <float> heap-frac;
+    in property <string> psram-text;
+    in property <float> psram-frac;
+    in property <string> flash-text;
+    in property <float> flash-frac;
+    in property <string> fps-text;
+    in property <float> fps-frac;
+    in property <string> frame-ms-text;
+    // Boot straight into the complex stress page (mirrors the twins;
+    // left button cycles bar -> ring -> complex -> bar).
+    in-out property <bool> high-refresh: true;
+    in property <float> anim-pct;
+    in-out property <bool> test-ring: false;
+    in-out property <bool> test-complex: true;
+    in property <string> complex-right-text;
+    in property <string> c0-text;
+    in property <float> c0-frac;
+    in property <string> c1-text;
+    in property <float> c1-frac;
+    in property <string> c2-text;
+    in property <float> c2-frac;
+    in property <string> c3-text;
+    in property <float> c3-frac;
+
+    VerticalLayout {
+        padding-left: 52px;
+        padding-right: 52px;
+        padding-top: 28px;
+        padding-bottom: 28px;
+        spacing: 6px;
+        alignment: center;
+
+        // Fixed page area: exactly one page is shown at a time and
+        // the button below keeps the same position in both modes
+        // (the target's backlight zone guard relies on this).
+        Rectangle {
+            height: 230px;
+
+            if !root.high-refresh : VerticalLayout {
+                width: parent.width;
+                height: parent.height;
+                spacing: 6px;
+                alignment: center;
+
+                Text {
+                    text: "ESP32-S3 MONITOR";
+                    color: #9a9aa6;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.uptime-text;
+                    color: #ffffff;
+                    font-size: 30px;
+                    horizontal-alignment: center;
+                }
+                Rectangle {
+                    height: 2px;
+                    background: #3d3d49;
+                }
+                Metric {
+                    label: "CPU0";
+                    value: root.cpu0-text;
+                    frac: root.cpu0-frac;
+                }
+                Metric {
+                    label: "CPU1";
+                    value: root.cpu1-text;
+                    frac: root.cpu1-frac;
+                }
+                Metric {
+                    label: "HEAP";
+                    value: root.heap-text;
+                    frac: root.heap-frac;
+                }
+                Metric {
+                    label: "PSRAM";
+                    value: root.psram-text;
+                    frac: root.psram-frac;
+                }
+                Metric {
+                    label: "FLASH";
+                    value: root.flash-text;
+                    frac: root.flash-frac;
+                }
+                Metric {
+                    label: "FPS";
+                    value: root.fps-text;
+                    frac: root.fps-frac;
+                }
+            }
+
+            if root.high-refresh : VerticalLayout {
+                width: parent.width;
+                height: parent.height;
+                spacing: 10px;
+                alignment: center;
+
+                if root.test-ring && !root.test-complex : HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 230px;
+                        height: 230px;
+
+                        for i in 48 : Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            background: ((i * 360deg / 48 - root.anim-pct * 360deg + 360deg).mod(360deg) < 90deg) ? #4da3ff : #33333f;
+                            x: 108px + 100px * cos(i * 360deg / 48 - 90deg);
+                            y: 108px + 100px * sin(i * 360deg / 48 - 90deg);
+                        }
+                        VerticalLayout {
+                            width: parent.width;
+                            height: parent.height;
+                            spacing: 4px;
+                            alignment: center;
+
+                            Text {
+                                text: "FPS";
+                                color: #9a9aa6;
+                                font-size: 16px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.fps-text;
+                                color: #ffffff;
+                                font-size: 72px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.frame-ms-text;
+                                color: #e8e8ee;
+                                font-size: 10px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+                if !root.test-ring && !root.test-complex : VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+
+                    Text {
+                        text: "FPS";
+                        color: #9a9aa6;
+                        font-size: 16px;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.fps-text;
+                        color: #ffffff;
+                        font-size: 72px;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.frame-ms-text;
+                        color: #e8e8ee;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        width: 256px;
+                        height: 14px;
+                        background: #33333f;
+                        border-radius: 7px;
+
+                        Rectangle {
+                            width: 256px * root.anim-pct;
+                            height: 14px;
+                            background: #4da3ff;
+                            border-radius: 7px;
+                        }
+                    }
+                }
+
+                if root.test-complex : VerticalLayout {
+                    width: parent.width;
+                    height: parent.height;
+                    spacing: 4px;
+                    alignment: center;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "COMPLEX TEST";
+                            color: #9a9aa6;
+                            font-size: 13px;
+                        }
+                        Text {
+                            text: root.complex-right-text;
+                            color: #e8e8ee;
+                            font-size: 13px;
+                        }
+                    }
+                    Rectangle {
+                        height: 48px;
+                        background: #33333f;
+                        for i in 32 : Rectangle {
+                            width: 6px;
+                            height: 24px + 18px * sin(root.anim-pct * 360deg + i * 360deg / 32);
+                            x: 1px + i * 8px;
+                            y: parent.height - self.height;
+                            background: #4da3ff;
+                        }
+                    }
+                    Metric {
+                        label: "CPU0";
+                        value: root.c0-text;
+                        frac: root.c0-frac;
+                    }
+                    Metric {
+                        label: "HEAP";
+                        value: root.c1-text;
+                        frac: root.c1-frac;
+                    }
+                    Metric {
+                        label: "PSRAM";
+                        value: root.c2-text;
+                        frac: root.c2-frac;
+                    }
+                    Metric {
+                        label: "FPS";
+                        value: root.c3-text;
+                        frac: root.c3-frac;
+                    }
+                    Rectangle {
+                        height: 44px;
+                        for r in 2 : Rectangle {
+                            width: parent.width;
+                            height: 24px;
+                            y: r * 24px;
+                            for i in 8 : Rectangle {
+                                width: 28px;
+                                height: 20px;
+                                border-radius: 4px;
+                                x: 2px + i * 32px;
+                                y: 2px;
+                                background: sin(root.anim-pct * 1440deg + (i + r * 8) * 90deg) > 0.5 ? #4da3ff : (sin(root.anim-pct * 1440deg + (i + r * 8) * 90deg) < -0.5 ? #3ddc84 : #33333f);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            if root.high-refresh : Rectangle {
+                width: 130px;
+                height: 34px;
+                background: #33333f;
+                border-radius: 6px;
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.test-complex ? "BAR TEST" : (root.test-ring ? "COMPLEX" : "RING TEST");
+                    color: #ffffff;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => {
+                        if root.test-complex {
+                            root.test-complex = false;
+                            root.test-ring = false;
+                        } else if root.test-ring {
+                            root.test-complex = true;
+                        } else {
+                            root.test-ring = true;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: 34px;
+                background: root.high-refresh ? #4da3ff : #33333f;
+                border-radius: 6px;
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.high-refresh ? "DASHBOARD" : "FPS TEST";
+                    color: #ffffff;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => {
+                        root.high-refresh = !root.high-refresh;
+                    }
+                }
+            }
+        }
+        Text {
+            text: "TAP FOR BACKLIGHT";
+            color: #9a9aa6;
+            font-size: 11px;
+            horizontal-alignment: center;
+        }
+    }
+}

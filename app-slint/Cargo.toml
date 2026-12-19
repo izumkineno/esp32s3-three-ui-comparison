@@ -1,0 +1,19 @@
+[package]
+name = "wsesp32-app-slint"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+build = "build.rs"
+description = "Slint dashboard UI for the ESP32-S3 system-resource monitor (decoupled from the mirui app crate)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+slint = { version = "=1.16.0", default-features = false, features = [
+    "compat-1-2",
+    "unsafe-single-threaded",
+    "libm",
+    "renderer-software",
+] }
+
+[build-dependencies]
+slint-build = "=1.16.0"
