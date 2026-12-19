@@ -1,0 +1,13 @@
+[package]
+name = "wsesp32-app-eg"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "embedded-graphics UI for the ESP32-S3 system-resource monitor (decoupled from mirui/Slint twins)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+embedded-graphics = { version = "0.8.2", default-features = false }
+
+[features]
+diag = []
