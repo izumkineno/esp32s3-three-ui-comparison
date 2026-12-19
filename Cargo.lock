@@ -6574,6 +6574,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wsesp32-app-ui1"
+version = "0.1.0"
+dependencies = [
+ "mirui",
+]
+
+[[package]]
 name = "wsesp32-desktop"
 version = "0.1.0"
 dependencies = [
@@ -6613,6 +6620,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "wsesp32-esp32s3-mini"
+version = "0.1.0"
+dependencies = [
+ "embassy-executor",
+ "embassy-time",
+ "esp-alloc",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-println",
+ "esp-rtos",
+ "log",
+ "mirui",
+]
+
+[[package]]
 name = "wsesp32-esp32s3-slint"
 version = "0.1.0"
 dependencies = [
@@ -6626,6 +6648,22 @@ dependencies = [
  "log",
  "slint",
  "wsesp32-app-slint",
+]
+
+[[package]]
+name = "wsesp32-esp32s3-ui1"
+version = "0.1.0"
+dependencies = [
+ "embassy-executor",
+ "embassy-time",
+ "esp-alloc",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-println",
+ "esp-rtos",
+ "log",
+ "mirui",
+ "wsesp32-app-ui1",
 ]
 
 [[package]]

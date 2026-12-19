@@ -11,7 +11,7 @@
 //! `panel_init.rs` with the Slint types, I2C/TCA9554 boot sequencing,
 //! touch construction and LEDC backlight removed (those live in
 //! `board.rs` / `touch.rs` / `backlight.rs` now): 3 MHz ID probe ->
-//! vendor init stream (selected by register 0x04) -> 40 MHz switch
+//! vendor init stream (selected by register 0x04) -> 80 MHz switch
 //! (`display/mod.rs:83-93,184-213`).
 //!
 //! Porting notes (migration): this module is generic over the SPI2 pin
@@ -55,7 +55,7 @@ pub struct St77916Display {
 }
 
 /// Builds the SPI2 QSPI bus at the 3 MHz probe rate (pins selected in
-/// `board.rs`), then probes + initializes the panel (40 MHz switch
+/// board.rs), then probes + initializes the panel (80 MHz switch inside).
 /// inside). Assumes the LCD reset pulse already completed and the panel
 /// is awake enough to answer register reads at 3 MHz (esp_slint order,
 /// `display/mod.rs:83-95,133-141`).
@@ -80,7 +80,7 @@ pub fn init(
 
     let spi = Spi::new(
         spi2,
-        // Use the low clock while probing the panel ID, then switch to 40 MHz.
+        // Use the low clock while probing the panel ID, then switch to 80 MHz.
         SpiConfig::default().with_frequency(Rate::from_khz(3_000)),
     )
     .unwrap()
@@ -165,7 +165,7 @@ impl St77916Display {
         self.send_command(0x01, &[])?;
         delay.delay_millis(120);
         self.spi
-            .apply_config(&SpiConfig::default().with_frequency(Rate::from_khz(40_000)))
+            .apply_config(&SpiConfig::default().with_frequency(Rate::from_khz(80_000)))
             .unwrap();
 
         // MADCTL 0x00 (identity orientation), COLMOD 0x55 (RGB565).

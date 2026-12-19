@@ -120,6 +120,7 @@ pub fn init(peripherals: Peripherals) -> BoardPeripherals {
         esp_hal::psram,
         esp_hal::psram::PsramConfig {
             mode: esp_hal::psram::PsramMode::OctalSpi,
+            ram_frequency: esp_hal::psram::SpiRamFreq::Freq80m,
             ..Default::default()
         }
     );

@@ -1,5 +1,5 @@
 [workspace]
-members = ["app", "app-eg", "app-slint", "targets/desktop", "targets/esp32s3", "targets/esp32s3-eg", "targets/esp32s3-slint"]
+members = ["app", "app-eg", "app-slint", "app-ui1", "targets/desktop", "targets/esp32s3", "targets/esp32s3-eg", "targets/esp32s3-slint", "targets/esp32s3-mini", "targets/esp32s3-ui1"]
 resolver = "2"
 
 [workspace.dependencies]
