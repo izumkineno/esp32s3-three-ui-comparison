@@ -33,7 +33,8 @@ use embassy_executor::Spawner;
 use embassy_time::Timer;
 use esp_hal::clock::CpuClock;
 use wsesp32_app_eg::{
-    apply_button, dirty_rects, hit_button, render_rect, MonitorData, Scene, UiState, BUTTON_ZONE_Y0,
+    apply_button, dirty_rects, hit_button, render_rect_with_cache, FrameCache, MonitorData, Scene,
+    UiState, BUTTON_ZONE_Y0,
 };
 
 use display::{LCD_HEIGHT, LCD_WIDTH};
@@ -94,6 +95,19 @@ async fn main(spawner: Spawner) -> ! {
         framebuffer_pixels,
         framebuffer_pixels * core::mem::size_of::<u16>(),
         psram_drop
+    );
+    // Boot-load the six raw frames into PSRAM so per-frame image blits
+    // are row copies from RAM instead of slow XIP flash reads.
+    let cache_before =
+        esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::External.into()) as u32;
+    let frame_cache = FrameCache::load();
+    let cache_after =
+        esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::External.into()) as u32;
+    esp_println::println!(
+        "[INFO][{}] UI: image frame cache bytes={} psram_drop={}",
+        module_path!(),
+        frame_cache.byte_len(),
+        cache_before.saturating_sub(cache_after)
     );
 
     // Initial snapshot: captured heap/PSRAM totals; the sampler fills
@@ -171,9 +185,11 @@ async fn main(spawner: Spawner) -> ! {
         let sys_t0 = now_us();
         scene.data = *shared.borrow();
 
-        // High-refresh mode: drive the ring's rotating segment every
-        // loop iteration from wall-clock phase (1.6 s/rev sawtooth).
-        if scene.ui.high_refresh {
+        // High-refresh mode: other pages drive the animation phase
+        // every loop iteration from wall-clock time (1.6 s/rev
+        // sawtooth). The image page advances after each presented
+        // frame below, so the first frame on boot is index 0.
+        if scene.ui.high_refresh && !scene.ui.test_image {
             let now_ms = board::board_uptime_ns() / 1_000_000;
             scene.ui.anim_milli = ((now_ms % 1600) * 1000 / 1600) as u16;
         }
@@ -224,7 +240,7 @@ async fn main(spawner: Spawner) -> ! {
         let mut frame_chunks: u64 = 0;
         for rect in dirty.as_slice() {
             let render_t0 = now_us();
-            render_rect(&mut framebuffer, &scene, *rect);
+            render_rect_with_cache(&mut framebuffer, &scene, *rect, &frame_cache);
             frame_render_us += now_us().saturating_sub(render_t0);
             let flush_t0 = now_us();
             let flush_result = display.write_rect(
@@ -344,6 +360,11 @@ async fn main(spawner: Spawner) -> ! {
         // retries the same dirty rects.
         if rendered && !flush_failed {
             last_scene = Some(scene);
+            // Image page: loop one frame per presented frame (no
+            // wall-clock pacing); the next loop dirties IMAGE_RECT.
+            if scene.ui.high_refresh && scene.ui.test_image {
+                scene.ui.image_frame = (scene.ui.image_frame + 1) % 6;
+            }
         }
 
         // High-refresh: yield only 1 ms (sampler/touch stay alive)

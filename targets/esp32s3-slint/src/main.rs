@@ -37,7 +37,7 @@ use slint::platform::{
     PointerEventButton, WindowEvent,
 };
 use slint::{LogicalPosition, PhysicalPosition, PhysicalSize};
-use wsesp32_app_slint::{apply, apply_complex, Dashboard, MonitorData};
+use wsesp32_app_slint::{apply, apply_complex, next_image_frame, Dashboard, MonitorData};
 
 use display::{LCD_HEIGHT, LCD_WIDTH};
 
@@ -135,6 +135,9 @@ async fn main(spawner: Spawner) -> ! {
     let mut touch_down = false;
     let mut last_point = LogicalPosition::new(0.0, 0.0);
     let mut release_none_streak: u8 = 0;
+    // Looping image-test frame index (0..=5), mirrored into Slint's
+    // `image-frame` property each step while the image page is shown.
+    let mut image_frame: i32 = 0;
 
     let mut touch_us: u64 = 0;
     let mut draw_us: u64 = 0;
@@ -162,15 +165,19 @@ async fn main(spawner: Spawner) -> ! {
         // `ui_logic/input.rs` pattern). A confirmed release — 2
         // consecutive no-touch samples, guarding the contact-bounce
         // strobe seen on the mirui build — cycles the backlight once.
-        let touch_t0 = esp_hal::time::Instant::now().duration_since_epoch().as_micros();
+        let touch_t0 = esp_hal::time::Instant::now()
+            .duration_since_epoch()
+            .as_micros();
         let touch_sample = touch.read();
-        touch_us += (esp_hal::time::Instant::now().duration_since_epoch().as_micros() - touch_t0) as u64;
+        touch_us += (esp_hal::time::Instant::now()
+            .duration_since_epoch()
+            .as_micros()
+            - touch_t0) as u64;
         match touch_sample {
             Ok(Some(point)) => {
                 release_none_streak = 0;
-                let position =
-                    PhysicalPosition::new(i32::from(point.x), i32::from(point.y))
-                        .to_logical(window.scale_factor());
+                let position = PhysicalPosition::new(i32::from(point.x), i32::from(point.y))
+                    .to_logical(window.scale_factor());
                 if !touch_down {
                     touch_down = true;
                     window.dispatch_event(WindowEvent::PointerPressed {
@@ -204,12 +211,16 @@ async fn main(spawner: Spawner) -> ! {
             }
             Err(_) => {}
         }
-        // High-refresh mode: drive the ring's rotating segment every
-        // loop iteration from wall-clock phase (1.6 s/rev sawtooth).
-        // The property change dirties the ring, so draw_if_needed
-        // renders — FPS rises to the draw-cost limit.
-        if ui.get_high_refresh() {
-            let now_ms = esp_hal::time::Instant::now().duration_since_epoch().as_millis();
+        // High-refresh mode: on the other test pages drive the ring's
+        // rotating segment from wall-clock phase (1.6 s/rev sawtooth);
+        // the image page advances after each rendered frame below so
+        // the first presented frame is index 0. The property change
+        // dirties the page, so draw_if_needed renders — FPS rises to
+        // the draw-cost limit.
+        if ui.get_high_refresh() && !ui.get_test_image() {
+            let now_ms = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_millis();
             let frac = (now_ms % 1600) as f32 / 1600.0;
             ui.set_anim_pct(frac);
             if ui.get_test_complex() {
@@ -218,7 +229,9 @@ async fn main(spawner: Spawner) -> ! {
             }
         }
 
-        let draw_t0 = esp_hal::time::Instant::now().duration_since_epoch().as_micros();
+        let draw_t0 = esp_hal::time::Instant::now()
+            .duration_since_epoch()
+            .as_micros();
         let rendered = window.draw_if_needed(|renderer| {
             renderer.render_by_line(platform::DisplayLineBuffer {
                 display: &mut display,
@@ -232,7 +245,10 @@ async fn main(spawner: Spawner) -> ! {
         if rendered {
             monitor::add_frame();
             monitor::add_main_busy_us(step_us);
-            draw_us += (esp_hal::time::Instant::now().duration_since_epoch().as_micros() - draw_t0) as u64;
+            draw_us += (esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros()
+                - draw_t0) as u64;
             if let Some(prev) = last_frame_start_us {
                 phase_period_us += step_start_us.saturating_sub(prev);
                 phase_period_n += 1;
@@ -275,6 +291,12 @@ async fn main(spawner: Spawner) -> ! {
                 phase_period_n = 0;
                 last_frame_start_us = None;
             }
+        }
+        // Image page: loop one frame per rendered frame (no wall-clock
+        // pacing); the property change schedules the next draw.
+        if rendered && ui.get_high_refresh() && ui.get_test_image() {
+            image_frame = next_image_frame(image_frame);
+            ui.set_image_frame(image_frame);
         }
         // High-refresh: yield only 1 ms (sampler/touch stay alive)
         // instead of the normal 5 ms poll cap.

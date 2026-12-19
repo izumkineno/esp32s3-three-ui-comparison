@@ -1,5 +1,7 @@
 # 三套 UI 框架复杂画面上限对比（mirui / Slint / embedded-graphics）
 
+> 后续变更说明（2026-12-19）：三套固件之后默认启动到新增的 image 帧循环测试页，测试页顺序改为 bar → ring → complex → image → bar（见根目录 README）。下文数据与复现步骤保留当时 complex 页默认开机的实测语境；若用当前固件复现，需先按左按钮切回 complex 页，或暂时将各框架 `test_image` 默认值改回 `false` 并恢复 `test_complex: true`。
+
 > 适用范围：`wsesp32-rs` 三套解耦 UI 固件在 Waveshare ESP32-S3-Touch-LCD-1.85C 上运行**同一复杂测试页**（全页元素每帧动画、整页脏区）的 release 实测对比，与条形页基准（[three-ui-bar-benchmark.md](three-ui-bar-benchmark.md)）互为对照。事实出处：2026-12-19 依次烧录三者、`.omc/scripts/readport.ps1` 各采集 16 s 串口日志；原始日志见 `.omc/logs/bench-complex-{eg,slint,mirui}-20261219.log`，mirui 构建 ICE 证据见 `.omc/logs/mirui-bisect*.log`。阶段均值已剔除前 2 个预热窗口。
 
 ## 1. 复杂测试页规格（三套同构）
@@ -51,7 +53,7 @@ powershell -File .omc/scripts/readport.ps1 -Seconds 16 > .omc/logs/bench-complex
 | 光栅/渲染 | **render 42,325**（含 `draw_tree` 遍历） | render_fn 6,903 | render 17,140 |
 | flush/写屏 | 14,747 | write 24,785 | 26,624 |
 | 等待间隙 | wall 外约 15 ms | period−touch−draw ≈ 1794 | wait 1069 |
-| **框架自身成本（不含 flush/输入）** | **≈101,572（layout+render+seed+systems）** | **26,680（internal+render_fn）** | **17,153（render+sys）** |
+| **框架自身成本（不含 flush/输入）** | **≈103,269（layout 58,171 + render 42,325 + seed 2,076 + systems 697）** | **26,680（internal+render_fn）** | **17,153（render+sys）** |
 
 排序结论：**复杂全脏场景下 eg（22 FPS）> Slint（18 FPS）≫ mirui（7 FPS）**，与条形页（Slint 178 > eg 137 > mirui 58）**完全反转**。
 

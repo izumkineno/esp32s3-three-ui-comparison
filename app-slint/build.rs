@@ -4,6 +4,9 @@
 //! (`linkall.x`) belongs to the firmware target's build.rs, not here.
 fn main() {
     println!("cargo:rerun-if-changed=ui");
+    // Repo-root frames directory (relative to this package root),
+    // embedded via `@image-url` in `ui/dashboard.slint`.
+    println!("cargo:rerun-if-changed=../frames_225");
     slint_build::compile_with_config(
         "ui/dashboard.slint",
         slint_build::CompilerConfiguration::new()

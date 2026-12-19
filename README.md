@@ -16,8 +16,14 @@ Three decoupled UI backends share the same board bring-up, sampler and
 screen content: the original `mirui` UI (`app/` + `targets/esp32s3/`),
 the Slint twin (`app-slint/` + `targets/esp32s3-slint/`), and an
 `embedded-graphics` UI (`app-eg/` + `targets/esp32s3-eg/`). All three
-boot straight into the bar FPS test page and can switch to the dashboard
-or ring test page through the same bottom buttons.
+boot straight into the looping image test page (six 225×225 frames at
+absolute `(67, 39)` with a `1/6`..`6/6` frame-number badge at `(71, 43)`);
+the left bottom button cycles bar → ring →
+complex → image → bar test pages and the right button switches to the
+dashboard (or back to the test pages). Measured image-page results:
+[docs/three-ui-image-benchmark.md](docs/three-ui-image-benchmark.md);
+cross-framework comparison and selection report:
+[docs/three-ui-framework-comparison-report.md](docs/three-ui-framework-comparison-report.md).
 
 ## Build commands (verbatim)
 
@@ -32,6 +38,7 @@ App unit tests:
 
 ```
 cargo test -p wsesp32-app
+cargo test -p wsesp32-app-slint
 cargo test -p wsesp32-app-eg
 ```
 
@@ -59,9 +66,10 @@ cargo fmt --all -- --check
 
 | Path | What |
 | --- | --- |
-| `app/src/lib.rs`, `model.rs`, `ui.rs` | Shared UI: `#![no_std]`, depends only on mirui, no HAL/Embassy types. `MonitorSnapshot` (plain `Copy`) is the single truth for screen and serial; `install` composes the dashboard. |
-| `app-slint/src/lib.rs`, `app-slint/ui/dashboard.slint` | Decoupled Slint twin UI: own `MonitorData`, `apply`, same dashboard/FPS test page; firmware target `targets/esp32s3-slint/`. |
-| `app-eg/src/lib.rs` | Decoupled `embedded-graphics` UI: owns `MonitorData`/`Scene`/dirty rects, renders dashboard and bar/ring FPS test pages into an RGB565 framebuffer, and exposes button hit-testing. |
+| `app/src/lib.rs`, `model.rs`, `ui.rs` | Shared UI: `#![no_std]`, depends only on mirui, no HAL/Embassy types. `MonitorSnapshot` (plain `Copy`) is the single truth for screen and serial; `install` composes the dashboard, registers the paint-only image-frame view (`FrameArt`, 1:1 `DrawCommand::Blit` plus the `1/6..6/6` badge drawn as 5×7 bitmap `Fill` runs so label updates never trigger text layout), and boot-loads the six raw frames into a PSRAM `FrameCache` resource for PSRAM-to-PSRAM RGB565Swapped blits. |
+| `assets/frames_225_rgb565be.bin` | Six preconverted 225×225 RGB565 big-endian frames (`frames_225/frame_01..06.png`, 607,500 B) looped on the image test page. mirui and embedded-graphics embed this raw file and boot-load it into PSRAM (607,500 B; `FrameCache`); Slint embeds the six PNGs at build time as static RGB8 `@image-url` textures in flash. |
+| `app-slint/src/lib.rs`, `app-slint/ui/dashboard.slint` | Decoupled Slint twin UI: own `MonitorData`, `apply`, dashboard + bar/ring/complex/image test pages, one persistent `Image` whose source selects one of six compile-time static frames in flash (zero heap) plus a persistent `Rectangle`+`Text` `1/6..6/6` badge overlay; host-rendered integration test at `app-slint/tests/frame_page.rs`; firmware target `targets/esp32s3-slint/`. |
+| `app-eg/src/lib.rs` | Decoupled `embedded-graphics` UI: owns `MonitorData`/`Scene`/dirty rects, renders dashboard and bar/ring/complex FPS pages into an RGB565 framebuffer, and blits the image page directly into the framebuffer (row copies from a boot-loaded PSRAM `FrameCache`, with the flashed RGB565BE asset as fallback) plus the `1/6..6/6` `FONT_8X13` badge on `IMAGE_RECT` dirty updates; exposes button hit-testing. |
 | `targets/esp32s3-eg/src/main.rs` | ESP32-S3 firmware for the `embedded-graphics` UI: same board/sampler/MON log, one PSRAM RGB565 framebuffer flushed as dirty rectangles over the ST77916 QSPI panel. |
 | `targets/esp32s3-slint/src/main.rs` | ESP32-S3 Slint firmware: same board/sampler/MON log, row-buffer software renderer directly into `display::write_line` (no framebuffer). |
 | `targets/esp32s3/src/main.rs` | Firmware boot + `try_step` loop; panic handler; sampler spawn (same executor). |

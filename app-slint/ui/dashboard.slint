@@ -1,16 +1,18 @@
 // System-resource monitor dashboard for the round 360x360 panel,
-// with a dedicated FPS test page.
+// with dedicated FPS test pages (bar, ring, complex, looping image).
 //
 // Layout mirrors the mirui dashboard (app/src/ui.rs): fixed 230 px
 // page area (52 px side padding, 256 px column) holding either the
 // dashboard page (title, big uptime clock, divider, one label/value
-// row + progress bar per metric) or the FPS test page (big FPS
-// number, frame time, ping-pong animation bar), vertically centred
-// in the circular safe area. The FPS TEST / DASHBOARD button under
-// the page area toggles `high-refresh`; in test mode the main loop
-// drives `anim-pct` every frame, forcing continuous redraws so the
-// measured FPS reflects the real present rate. All display strings
-// and bar fractions are formatted on the Rust side (lib.rs `apply`).
+// row + progress bar per metric) or a high-refresh test page. Test
+// pages cycle bar -> ring -> complex -> image -> bar via the left button;
+// the image page draws 225x225 frames at absolute (67, 39) and the
+// main loop advances `image-frame` once per rendered frame. The FPS TEST /
+// DASHBOARD button under the page area toggles `high-refresh`; on
+// the other test pages the main loop drives `anim-pct` every frame,
+// forcing continuous redraws so the measured FPS reflects the real
+// present rate. All display strings and bar fractions are formatted
+// on the Rust side (lib.rs `apply`).
 
 component Metric inherits VerticalLayout {
     in property <string> label;
@@ -63,12 +65,14 @@ export component Dashboard inherits Window {
     in property <string> fps-text;
     in property <float> fps-frac;
     in property <string> frame-ms-text;
-    // Boot straight into the complex stress page (mirrors the twins;
-    // left button cycles bar -> ring -> complex -> bar).
+    // Boot straight into the looping image test page (mirrors the
+    // twins; left button cycles bar -> ring -> complex -> image -> bar).
     in-out property <bool> high-refresh: true;
     in property <float> anim-pct;
     in-out property <bool> test-ring: false;
-    in-out property <bool> test-complex: true;
+    in-out property <bool> test-complex: false;
+    in-out property <bool> test-image: true;
+    in property <int> image-frame: 0;
     in property <string> complex-right-text;
     in property <string> c0-text;
     in property <float> c0-frac;
@@ -153,7 +157,7 @@ export component Dashboard inherits Window {
                 spacing: 10px;
                 alignment: center;
 
-                if root.test-ring && !root.test-complex : HorizontalLayout {
+                if root.test-ring && !root.test-complex && !root.test-image : HorizontalLayout {
                     alignment: center;
                     Rectangle {
                         width: 230px;
@@ -193,7 +197,7 @@ export component Dashboard inherits Window {
                         }
                     }
                 }
-                if !root.test-ring && !root.test-complex : VerticalLayout {
+                if !root.test-ring && !root.test-complex && !root.test-image : VerticalLayout {
                     alignment: center;
                     spacing: 6px;
 
@@ -230,7 +234,7 @@ export component Dashboard inherits Window {
                     }
                 }
 
-                if root.test-complex : VerticalLayout {
+                if root.test-complex && !root.test-image : VerticalLayout {
                     width: parent.width;
                     height: parent.height;
                     spacing: 4px;
@@ -312,7 +316,7 @@ export component Dashboard inherits Window {
                 Text {
                     width: parent.width;
                     height: parent.height;
-                    text: root.test-complex ? "BAR TEST" : (root.test-ring ? "COMPLEX" : "RING TEST");
+                    text: root.test-image ? "BAR TEST" : (root.test-complex ? "IMAGE TEST" : (root.test-ring ? "COMPLEX" : "RING TEST"));
                     color: #ffffff;
                     font-size: 13px;
                     horizontal-alignment: center;
@@ -322,10 +326,13 @@ export component Dashboard inherits Window {
                     width: parent.width;
                     height: parent.height;
                     clicked => {
-                        if root.test-complex {
+                        if root.test-image {
+                            root.test-image = false;
+                        } else if root.test-complex {
                             root.test-complex = false;
-                            root.test-ring = false;
+                            root.test-image = true;
                         } else if root.test-ring {
+                            root.test-ring = false;
                             root.test-complex = true;
                         } else {
                             root.test-ring = true;
@@ -361,6 +368,54 @@ export component Dashboard inherits Window {
             color: #9a9aa6;
             font-size: 11px;
             horizontal-alignment: center;
+        }
+    }
+
+    // Image test page: one persistent 225x225 Image at absolute integer
+    // placement (67, 39), drawn after the layout and gated on
+    // high-refresh so dashboard mode stays unobstructed. Selecting the
+    // source via a conditional expression keeps a single Image item
+    // resident (no per-frame conditional item-tree churn); the six
+    // sources are compile-time RGB8 static textures in flash (zero heap).
+    if root.high-refresh && root.test-image : Image {
+        x: 67px;
+        y: 39px;
+        width: 225px;
+        height: 225px;
+        image-fit: fill;
+        source: root.image-frame == 0 ? @image-url("../../frames_225/frame_01.png")
+            : root.image-frame == 1 ? @image-url("../../frames_225/frame_02.png")
+            : root.image-frame == 2 ? @image-url("../../frames_225/frame_03.png")
+            : root.image-frame == 3 ? @image-url("../../frames_225/frame_04.png")
+            : root.image-frame == 4 ? @image-url("../../frames_225/frame_05.png")
+            : @image-url("../../frames_225/frame_06.png");
+    }
+
+    // Frame-number badge (1/6..6/6): 4 px inset inside the image at
+    // absolute (71, 43, 34x18), drawn above the persistent Image. The
+    // condition does not change per frame, so the Rectangle/Text items
+    // stay resident and only the Text binding updates.
+    if root.high-refresh && root.test-image : Rectangle {
+        x: 71px;
+        y: 43px;
+        width: 34px;
+        height: 18px;
+        border-radius: 3px;
+        background: #17171d;
+
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.image-frame == 0 ? "1/6"
+                : root.image-frame == 1 ? "2/6"
+                : root.image-frame == 2 ? "3/6"
+                : root.image-frame == 3 ? "4/6"
+                : root.image-frame == 4 ? "5/6"
+                : "6/6";
+            color: #ffffff;
+            font-size: 11px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }

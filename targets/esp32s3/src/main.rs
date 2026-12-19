@@ -89,9 +89,7 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
     app.add_plugin(board::BoardClockPlugin);
-    app.add_plugin(
-        mirui::app::plugins::PerfReportPlugin::new(60).with_sink(perf_report_sink),
-    );
+    app.add_plugin(mirui::app::plugins::PerfReportPlugin::new(60).with_sink(perf_report_sink));
     app.add_plugin(board::PhaseLogPlugin::default());
     app.with_default_systems();
 
@@ -176,15 +174,21 @@ async fn main(spawner: Spawner) -> ! {
                 Timer::after_millis(50).await;
             }
         }
-        // High-refresh mode: drive the ring's rotating segment every
-        // loop iteration from wall-clock phase (1.6 s/rev sawtooth).
-        // Each anim_pct change dirties the ring binding, so the next
-        // try_step presents — FPS rises to the step-cost limit.
+        // High-refresh mode: on the image test page advance one frame
+        // per loop iteration (wrapping at 6) and leave anim_pct
+        // static so hidden ring/complex bindings do not dirty. Other
+        // test pages drive the ring's rotating segment from
+        // wall-clock phase (1.6 s/rev sawtooth).
         if anim_handle.high_refresh() {
-            let now_us = board::board_uptime_ns() / 1000;
-            let pct = ((now_us / 16_000) % 100) as u8;
-            if pct != anim_handle.anim_pct() {
-                anim_handle.set_anim_pct(pct);
+            if anim_handle.test_image() {
+                let next = wsesp32_app::next_image_frame(anim_handle.image_frame());
+                anim_handle.set_image_frame(next);
+            } else {
+                let now_us = board::board_uptime_ns() / 1000;
+                let pct = ((now_us / 16_000) % 100) as u8;
+                if pct != anim_handle.anim_pct() {
+                    anim_handle.set_anim_pct(pct);
+                }
             }
         }
     }

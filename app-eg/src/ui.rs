@@ -1,5 +1,6 @@
-//! Dashboard + bar/ring FPS test page layout, dirty rects, hit testing
-//! and `embedded-graphics` rendering for the round 360x360 panel.
+//! Dashboard + bar/ring/complex/image FPS test page layout, dirty rects,
+//! hit testing and `embedded-graphics` rendering for the round 360x360
+//! panel.
 
 use core::convert::Infallible;
 
@@ -106,8 +107,8 @@ const COMPLEX_TILES_Y: i32 = COMPLEX_METRICS_Y + 4 * 21 + 3 * 4 + 6;
 /// Sparkline bar heights (px): `24 + 18*sin(i * 2pi/32)` rounded,
 /// mirrored by the Slint (`sin()`) and mirui twins.
 const SPARK_H: [i32; 32] = [
-    24, 28, 31, 34, 37, 39, 41, 42, 42, 42, 41, 39, 37, 34, 31, 28, 24, 20, 17, 14, 11, 9, 7, 6,
-    6, 6, 7, 9, 11, 14, 17, 20,
+    24, 28, 31, 34, 37, 39, 41, 42, 42, 42, 41, 39, 37, 34, 31, 28, 24, 20, 17, 14, 11, 9, 7, 6, 6,
+    6, 7, 9, 11, 14, 17, 20,
 ];
 
 /// Full-panel dirty rect (initial frame, page switches, dashboard tick).
@@ -146,7 +147,71 @@ const RING_RECT: PixelRect = PixelRect::new(
     RING_SIZE as u16,
     RING_SIZE as u16,
 );
-const PAGE_RECT: PixelRect = PixelRect::new(PAGE_X as u16, PAGE_Y as u16, PAGE_W as u16, PAGE_H as u16);
+const PAGE_RECT: PixelRect =
+    PixelRect::new(PAGE_X as u16, PAGE_Y as u16, PAGE_W as u16, PAGE_H as u16);
+
+/// Image FPS test page: 225x225 frame blitted 1:1 into the 256x230
+/// page area at absolute `(67, 39)` (15 px left, 16 px right, 2 px top,
+/// 3 px bottom inside the page area).
+pub const IMAGE_X: u16 = 67;
+pub const IMAGE_Y: u16 = 39;
+pub const IMAGE_SIZE: u16 = 225;
+pub const IMAGE_RECT: PixelRect = PixelRect::new(IMAGE_X, IMAGE_Y, IMAGE_SIZE, IMAGE_SIZE);
+/// Frame-number badge (`1/6`..`6/6`) overlaid at the image's top-left
+/// corner: 4 px inset, 34x18 px, inside IMAGE_RECT so dirty tracking
+/// stays the single image rect.
+const FRAME_BADGE_X: i32 = IMAGE_X as i32 + 4;
+const FRAME_BADGE_Y: i32 = IMAGE_Y as i32 + 4;
+const FRAME_BADGE_W: i32 = 34;
+const FRAME_BADGE_H: i32 = 18;
+const FRAME_BADGE_RECT: PixelRect = PixelRect::new(
+    FRAME_BADGE_X as u16,
+    FRAME_BADGE_Y as u16,
+    FRAME_BADGE_W as u16,
+    FRAME_BADGE_H as u16,
+);
+const FRAME_BADGE_LABELS: [&str; 6] = ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"];
+
+/// Preconverted 6-frame RGB565 big-endian loop (6 x 225x225x2 bytes).
+const FRAME_COUNT: usize = 6;
+const FRAME_PIXELS: usize = IMAGE_SIZE as usize * IMAGE_SIZE as usize;
+const FRAME_BYTES: usize = FRAME_PIXELS * 2;
+const FRAMES: &[u8] = include_bytes!("../../assets/frames_225_rgb565be.bin");
+
+/// Boot-loaded native-endian copy of the six raw frames. On the
+/// target the 607,500 B allocation lands in PSRAM, so per-frame blits
+/// become PSRAM row copies instead of slow XIP flash reads plus
+/// per-pixel endian conversion. The flashed asset stays the
+/// compile-time source of truth; `render_rect` keeps the flash
+/// fallback for callers/tests without a cache.
+pub struct FrameCache {
+    pixels: alloc::vec::Vec<u16>,
+}
+
+impl FrameCache {
+    /// Copy all six frames from the flashed RGB565BE asset into a
+    /// native-endian `u16` buffer (one boot-time conversion).
+    pub fn load() -> Self {
+        let mut pixels = alloc::vec::Vec::with_capacity(FRAME_COUNT * FRAME_PIXELS);
+        pixels.extend(
+            FRAMES
+                .chunks_exact(2)
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]])),
+        );
+        Self { pixels }
+    }
+
+    /// Heap bytes occupied by the cached frames.
+    pub fn byte_len(&self) -> usize {
+        self.pixels.len() * core::mem::size_of::<u16>()
+    }
+
+    fn frame(&self, frame: u8) -> &[u16] {
+        let index = usize::from(frame) % FRAME_COUNT;
+        let start = index * FRAME_PIXELS;
+        &self.pixels[start..start + FRAME_PIXELS]
+    }
+}
 
 /// Touch buttons in the bottom strip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,14 +225,18 @@ pub enum UiButton {
 /// UI-owned state, excluded from sampler snapshots (like the twins).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiState {
-    /// Boot straight into the complex stress page (matches the twins).
+    /// Boot straight into the high-refresh test pages (matches the twins).
     pub high_refresh: bool,
     pub test_ring: bool,
     /// Third test page alongside bar/ring: the complex stress page.
-    /// ModeToggle cycles bar -> ring -> complex -> bar.
+    /// ModeToggle cycles bar -> ring -> complex -> image -> bar.
     pub test_complex: bool,
+    /// Fourth test page: frame-loop image test (boot default).
+    pub test_image: bool,
     /// 0..=1000 animation phase (1.6 s sawtooth); clamped when drawn.
     pub anim_milli: u16,
+    /// Frame index 0..=5 looped on the image test page.
+    pub image_frame: u8,
 }
 
 impl Default for UiState {
@@ -175,8 +244,10 @@ impl Default for UiState {
         Self {
             high_refresh: true,
             test_ring: false,
-            test_complex: true,
+            test_complex: false,
+            test_image: true,
             anim_milli: 0,
+            image_frame: 0,
         }
     }
 }
@@ -238,6 +309,8 @@ impl DirtyRects {
 ///   change (covers dots + inner text).
 /// - Complex test page: the whole 256x230 page on either FPS or
 ///   animation change (every element derives from the phase).
+/// - Image test page: only the 225x225 image rect, and only when
+///   `image_frame` changes (FPS/animation changes are ignored).
 pub fn dirty_rects(prev: Option<&Scene>, next: &Scene) -> DirtyRects {
     let Some(prev) = prev else {
         return DirtyRects::one(FULL_FRAME);
@@ -250,8 +323,15 @@ pub fn dirty_rects(prev: Option<&Scene>, next: &Scene) -> DirtyRects {
     if next.ui.high_refresh {
         if prev.ui.test_ring != next.ui.test_ring
             || prev.ui.test_complex != next.ui.test_complex
+            || prev.ui.test_image != next.ui.test_image
         {
             return DirtyRects::one(FULL_FRAME);
+        }
+        if next.ui.test_image {
+            if prev.ui.image_frame != next.ui.image_frame {
+                return DirtyRects::one(IMAGE_RECT);
+            }
+            return DirtyRects::EMPTY;
         }
         if next.ui.test_complex {
             if prev.data.fps != next.data.fps || prev.ui.anim_milli != next.ui.anim_milli {
@@ -308,11 +388,14 @@ pub fn hit_button(ui: &UiState, x: u16, y: u16) -> Option<UiButton> {
 pub fn apply_button(ui: &mut UiState, button: UiButton) {
     match button {
         UiButton::ModeToggle => {
-            // Cycle bar -> ring -> complex -> bar.
-            if ui.test_complex {
+            // Cycle bar -> ring -> complex -> image -> bar.
+            if ui.test_image {
+                ui.test_image = false;
+            } else if ui.test_complex {
                 ui.test_complex = false;
-                ui.test_ring = false;
+                ui.test_image = true;
             } else if ui.test_ring {
+                ui.test_ring = false;
                 ui.test_complex = true;
             } else {
                 ui.test_ring = true;
@@ -438,10 +521,176 @@ pub fn render(pixels: &mut [u16], scene: &Scene) {
     render_rect(pixels, scene, FULL_FRAME);
 }
 
+/// Blit frame `frame % 6` directly from the big-endian RGB565 asset
+/// into the framebuffer at absolute `(IMAGE_X, IMAGE_Y)`.
+fn blit_frame(pixels: &mut [u16], frame: u8) {
+    let frame_index = usize::from(frame) % FRAME_COUNT;
+    let src = &FRAMES[frame_index * FRAME_BYTES..(frame_index + 1) * FRAME_BYTES];
+    let fb_width = usize::from(LCD_WIDTH);
+    let size = usize::from(IMAGE_SIZE);
+    for row in 0..size {
+        let row_src = &src[row * size * 2..(row + 1) * size * 2];
+        let dst_start = (usize::from(IMAGE_Y) + row) * fb_width + usize::from(IMAGE_X);
+        let dst = &mut pixels[dst_start..dst_start + size];
+        for (dst_px, pair) in dst.iter_mut().zip(row_src.chunks_exact(2)) {
+            *dst_px = u16::from_be_bytes([pair[0], pair[1]]);
+        }
+    }
+}
+
+/// Blit the frame clipped to the intersection of `clip` and
+/// `IMAGE_RECT`, so generic clipped renders never touch pixels outside
+/// `clip` and still repaint any image pixels inside it.
+fn blit_frame_clipped(pixels: &mut [u16], frame: u8, clip: PixelRect) {
+    let image_right = IMAGE_X + IMAGE_SIZE;
+    let image_bottom = IMAGE_Y + IMAGE_SIZE;
+    let x0 = clip.x.max(IMAGE_X);
+    let y0 = clip.y.max(IMAGE_Y);
+    let x1 = clip.x.saturating_add(clip.width).min(image_right);
+    let y1 = clip.y.saturating_add(clip.height).min(image_bottom);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    if x0 == IMAGE_X && y0 == IMAGE_Y && x1 == image_right && y1 == image_bottom {
+        blit_frame(pixels, frame);
+        return;
+    }
+    let frame_index = usize::from(frame) % FRAME_COUNT;
+    let src = &FRAMES[frame_index * FRAME_BYTES..(frame_index + 1) * FRAME_BYTES];
+    let fb_width = usize::from(LCD_WIDTH);
+    let image_stride = usize::from(IMAGE_SIZE) * 2;
+    for y in y0..y1 {
+        let src_row = &src[usize::from(y - IMAGE_Y) * image_stride..];
+        let dst_row = usize::from(y) * fb_width;
+        for x in x0..x1 {
+            let src_offset = usize::from(x - IMAGE_X) * 2;
+            pixels[dst_row + usize::from(x)] =
+                u16::from_be_bytes([src_row[src_offset], src_row[src_offset + 1]]);
+        }
+    }
+}
+
+/// Blit a cached native-endian frame directly into the framebuffer
+/// with row copies (production fast path on the target).
+fn blit_frame_cached(pixels: &mut [u16], cache: &FrameCache, frame: u8) {
+    let src = cache.frame(frame);
+    let fb_width = usize::from(LCD_WIDTH);
+    let size = usize::from(IMAGE_SIZE);
+    for row in 0..size {
+        let dst_start = (usize::from(IMAGE_Y) + row) * fb_width + usize::from(IMAGE_X);
+        pixels[dst_start..dst_start + size].copy_from_slice(&src[row * size..(row + 1) * size]);
+    }
+}
+
+/// Cached dual of [`blit_frame_clipped`]: copy only the portion of the
+/// intersection between `clip` and `IMAGE_RECT`.
+fn blit_frame_clipped_cached(pixels: &mut [u16], cache: &FrameCache, frame: u8, clip: PixelRect) {
+    let image_right = IMAGE_X + IMAGE_SIZE;
+    let image_bottom = IMAGE_Y + IMAGE_SIZE;
+    let x0 = clip.x.max(IMAGE_X);
+    let y0 = clip.y.max(IMAGE_Y);
+    let x1 = clip.x.saturating_add(clip.width).min(image_right);
+    let y1 = clip.y.saturating_add(clip.height).min(image_bottom);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    if x0 == IMAGE_X && y0 == IMAGE_Y && x1 == image_right && y1 == image_bottom {
+        blit_frame_cached(pixels, cache, frame);
+        return;
+    }
+    let src = cache.frame(frame);
+    let fb_width = usize::from(LCD_WIDTH);
+    let image_width = usize::from(IMAGE_SIZE);
+    let src_x = usize::from(x0 - IMAGE_X);
+    let run = usize::from(x1 - x0);
+    for y in y0..y1 {
+        let src_start = usize::from(y - IMAGE_Y) * image_width + src_x;
+        let dst_start = usize::from(y) * fb_width + usize::from(x0);
+        pixels[dst_start..dst_start + run].copy_from_slice(&src[src_start..src_start + run]);
+    }
+}
+
+/// Draw the frame-number badge (`1/6`..`6/6`) on the image page.
+fn draw_frame_badge<D>(target: &mut D, frame: u8) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    fill_rounded_rect(
+        target,
+        FRAME_BADGE_X,
+        FRAME_BADGE_Y,
+        FRAME_BADGE_W,
+        FRAME_BADGE_H,
+        3,
+        BG,
+    )?;
+    let label = FRAME_BADGE_LABELS[usize::from(frame) % FRAME_COUNT];
+    let text_h = FONT_8X13.character_size.height as i32;
+    draw_text_centered(
+        target,
+        &FONT_8X13,
+        label,
+        FRAME_BADGE_X + FRAME_BADGE_W / 2,
+        FRAME_BADGE_Y + (FRAME_BADGE_H - text_h) / 2,
+        WHITE,
+    )
+}
+
+/// Draw the badge clipped to `clip ∩ FRAME_BADGE_RECT` after the frame
+/// blit, so generic partial `render_rect` calls still paint it correctly
+/// without touching pixels outside the requested clip.
+fn draw_frame_badge_clipped(pixels: &mut [u16], frame: u8, clip: PixelRect) {
+    let x0 = clip.x.max(FRAME_BADGE_RECT.x);
+    let y0 = clip.y.max(FRAME_BADGE_RECT.y);
+    let x1 = clip
+        .x
+        .saturating_add(clip.width)
+        .min(FRAME_BADGE_RECT.x + FRAME_BADGE_RECT.width);
+    let y1 = clip
+        .y
+        .saturating_add(clip.height)
+        .min(FRAME_BADGE_RECT.y + FRAME_BADGE_RECT.height);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let clip_rect = Rectangle::new(
+        Point::new(i32::from(x0), i32::from(y0)),
+        Size::new(u32::from(x1 - x0), u32::from(y1 - y0)),
+    );
+    let mut target = FrameTarget { pixels };
+    let mut clipped = target.clipped(&clip_rect);
+    let _ = draw_frame_badge(&mut clipped, frame);
+}
+
 /// Draw the scene clipped to `rect` into a full 360x360 RGB565
 /// framebuffer (same layout as `render`; pixels outside `rect` are
 /// left untouched).
 pub fn render_rect(pixels: &mut [u16], scene: &Scene, rect: PixelRect) {
+    render_rect_impl(pixels, scene, rect, None);
+}
+
+/// Full-frame render using a boot-loaded PSRAM [`FrameCache`].
+pub fn render_with_cache(pixels: &mut [u16], scene: &Scene, cache: &FrameCache) {
+    render_rect_impl(pixels, scene, FULL_FRAME, Some(cache));
+}
+
+/// Clipped render using a boot-loaded PSRAM [`FrameCache`]; behaves
+/// exactly like [`render_rect`] but blits image frames from RAM.
+pub fn render_rect_with_cache(
+    pixels: &mut [u16],
+    scene: &Scene,
+    rect: PixelRect,
+    cache: &FrameCache,
+) {
+    render_rect_impl(pixels, scene, rect, Some(cache));
+}
+
+fn render_rect_impl(
+    pixels: &mut [u16],
+    scene: &Scene,
+    rect: PixelRect,
+    cache: Option<&FrameCache>,
+) {
     assert!(
         pixels.len() >= usize::from(LCD_WIDTH) * usize::from(LCD_HEIGHT),
         "app-eg: framebuffer must hold 360x360 u16 pixels"
@@ -451,13 +700,35 @@ pub fn render_rect(pixels: &mut [u16], scene: &Scene, rect: PixelRect) {
     }
     #[cfg(feature = "diag")]
     crate::diag::record_render_rect();
-    let mut target = FrameTarget { pixels };
-    let clip = Rectangle::new(
-        Point::new(i32::from(rect.x), i32::from(rect.y)),
-        Size::new(u32::from(rect.width), u32::from(rect.height)),
-    );
-    let mut clipped = target.clipped(&clip);
-    let _ = draw_scene(&mut clipped, scene);
+    let on_image_page = scene.ui.high_refresh && scene.ui.test_image;
+    if on_image_page && rect == IMAGE_RECT {
+        match cache {
+            Some(cache) => blit_frame_cached(pixels, cache, scene.ui.image_frame),
+            None => blit_frame(pixels, scene.ui.image_frame),
+        }
+        draw_frame_badge_clipped(pixels, scene.ui.image_frame, rect);
+        return;
+    }
+    {
+        let mut target = FrameTarget {
+            pixels: &mut *pixels,
+        };
+        let clip = Rectangle::new(
+            Point::new(i32::from(rect.x), i32::from(rect.y)),
+            Size::new(u32::from(rect.width), u32::from(rect.height)),
+        );
+        let mut clipped = target.clipped(&clip);
+        let _ = draw_scene(&mut clipped, scene);
+    }
+    if on_image_page {
+        match cache {
+            Some(cache) => {
+                blit_frame_clipped_cached(pixels, cache, scene.ui.image_frame, rect);
+            }
+            None => blit_frame_clipped(pixels, scene.ui.image_frame, rect),
+        }
+        draw_frame_badge_clipped(pixels, scene.ui.image_frame, rect);
+    }
 }
 
 fn draw_scene<D>(target: &mut D, scene: &Scene) -> Result<(), D::Error>
@@ -469,7 +740,9 @@ where
     target.clear(BG)?;
     #[cfg(feature = "diag")]
     crate::diag::add_clear_us(crate::diag::now_us().saturating_sub(clear_t0));
-    if scene.ui.high_refresh {
+    if !scene.ui.high_refresh {
+        draw_dashboard(target, scene)?;
+    } else if !scene.ui.test_image {
         if scene.ui.test_complex {
             draw_complex_page(target, scene)?;
         } else if scene.ui.test_ring {
@@ -477,8 +750,6 @@ where
         } else {
             draw_bar_page(target, scene)?;
         }
-    } else {
-        draw_dashboard(target, scene)?;
     }
     #[cfg(feature = "diag")]
     let footer_t0 = crate::diag::now_us();
@@ -843,7 +1114,14 @@ where
             ON_SURFACE,
         )?;
         let bar_y = y + DASH_METRIC_TEXT_H + DASH_METRIC_GAP;
-        fill_rect(target, PAGE_X, bar_y, PAGE_W, DASH_METRIC_BAR_H, SURFACE_VARIANT)?;
+        fill_rect(
+            target,
+            PAGE_X,
+            bar_y,
+            PAGE_W,
+            DASH_METRIC_BAR_H,
+            SURFACE_VARIANT,
+        )?;
         let fill_px = pct_px(pct, 256);
         if fill_px > 0 {
             fill_rect(
@@ -983,18 +1261,26 @@ where
     Ok(())
 }
 
+/// Left footer button label: names the next test page in the
+/// bar -> ring -> complex -> image -> bar cycle.
+fn footer_left_label(ui: &UiState) -> &'static str {
+    if ui.test_image {
+        "BAR TEST"
+    } else if ui.test_complex {
+        "IMAGE TEST"
+    } else if ui.test_ring {
+        "COMPLEX"
+    } else {
+        "RING TEST"
+    }
+}
+
 fn draw_footer<D>(target: &mut D, ui: &UiState) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {
     if ui.high_refresh {
-        let left_label = if ui.test_complex {
-            "BAR TEST"
-        } else if ui.test_ring {
-            "COMPLEX"
-        } else {
-            "RING TEST"
-        };
+        let left_label = footer_left_label(ui);
         draw_button(
             target,
             PAGE_X,
@@ -1145,18 +1431,53 @@ mod tests {
                 high_refresh,
                 test_ring,
                 test_complex: false,
+                test_image: false,
                 anim_milli,
+                image_frame: 0,
             },
         }
     }
 
+    fn image_scene(image_frame: u8) -> Scene {
+        let mut scene = demo_scene(true, false, 0);
+        scene.ui.test_image = true;
+        scene.ui.image_frame = image_frame;
+        scene
+    }
+
+    fn asset_pixel(frame: usize, x: usize, y: usize) -> u16 {
+        let offset = frame * FRAME_BYTES + (y * usize::from(IMAGE_SIZE) + x) * 2;
+        u16::from_be_bytes([FRAMES[offset], FRAMES[offset + 1]])
+    }
+
     #[test]
-    fn default_state_boots_to_complex_page() {
+    fn default_state_boots_to_image_page() {
         let ui = UiState::default();
         assert!(ui.high_refresh);
         assert!(!ui.test_ring);
-        assert!(ui.test_complex);
+        assert!(!ui.test_complex);
+        assert!(ui.test_image);
         assert_eq!(ui.anim_milli, 0);
+        assert_eq!(ui.image_frame, 0);
+    }
+
+    #[test]
+    fn frame_asset_matches_layout_contract() {
+        assert_eq!(
+            FRAMES.len(),
+            FRAME_COUNT * usize::from(IMAGE_SIZE) * usize::from(IMAGE_SIZE) * 2
+        );
+        assert_eq!(IMAGE_RECT, PixelRect::new(67, 39, 225, 225));
+        assert_eq!(IMAGE_RECT.x, IMAGE_X);
+        assert_eq!(IMAGE_RECT.y, IMAGE_Y);
+        assert_eq!(IMAGE_RECT.width, IMAGE_SIZE);
+        assert_eq!(IMAGE_RECT.height, IMAGE_SIZE);
+        // Independent known RGB565BE values from frames_225 PNGs:
+        // frame_01 top-left #18849c -> 0x1863, center -> 0x62ed;
+        // frame_02 top-left -> 0x2083.
+        assert_eq!(asset_pixel(0, 0, 0), 0x1863);
+        assert_eq!(asset_pixel(0, 112, 112), 0x62ed);
+        assert_eq!(asset_pixel(1, 0, 0), 0x2083);
     }
 
     #[test]
@@ -1194,6 +1515,43 @@ mod tests {
         let dash = demo_scene(false, false, 0);
         assert_eq!(dirty_rects(Some(&bar), &dash).as_slice(), &[FULL_FRAME]);
         assert_eq!(dirty_rects(Some(&dash), &bar).as_slice(), &[FULL_FRAME]);
+
+        let image = image_scene(0);
+        assert_eq!(dirty_rects(Some(&bar), &image).as_slice(), &[FULL_FRAME]);
+        assert_eq!(dirty_rects(Some(&image), &bar).as_slice(), &[FULL_FRAME]);
+        assert_eq!(dirty_rects(Some(&ring), &image).as_slice(), &[FULL_FRAME]);
+        assert_eq!(dirty_rects(Some(&image), &ring).as_slice(), &[FULL_FRAME]);
+        assert_eq!(dirty_rects(Some(&dash), &image).as_slice(), &[FULL_FRAME]);
+
+        let mut complex = bar;
+        complex.ui.test_complex = true;
+        assert_eq!(
+            dirty_rects(Some(&complex), &image).as_slice(),
+            &[FULL_FRAME]
+        );
+        assert_eq!(
+            dirty_rects(Some(&image), &complex).as_slice(),
+            &[FULL_FRAME]
+        );
+    }
+
+    #[test]
+    fn dirty_rects_image_page_tracks_frame_only() {
+        let base = image_scene(0);
+        assert!(dirty_rects(Some(&base), &base).is_empty());
+
+        let mut fps = base;
+        fps.data.fps = 130;
+        assert!(dirty_rects(Some(&base), &fps).is_empty());
+
+        let mut anim = base;
+        anim.ui.anim_milli = 500;
+        assert!(dirty_rects(Some(&base), &anim).is_empty());
+
+        let mut frame = base;
+        frame.ui.image_frame = 1;
+        assert_eq!(dirty_rects(Some(&base), &frame).as_slice(), &[IMAGE_RECT]);
+        assert_eq!(dirty_rects(Some(&frame), &base).as_slice(), &[IMAGE_RECT]);
     }
 
     #[test]
@@ -1262,14 +1620,27 @@ mod tests {
         assert_eq!(hit_button(&ui, 60, 310), None);
 
         apply_button(&mut ui, UiButton::ModeToggle);
-        // Default boots to complex; first tap cycles to bar.
+        // Default boots to image; first tap cycles to bar.
+        assert!(!ui.test_image);
         assert!(!ui.test_complex);
         assert!(!ui.test_ring);
         assert!(ui.high_refresh);
         apply_button(&mut ui, UiButton::ModeToggle);
         assert!(ui.test_ring);
+        assert!(!ui.test_complex);
+        assert!(!ui.test_image);
         apply_button(&mut ui, UiButton::ModeToggle);
         assert!(ui.test_complex);
+        assert!(!ui.test_ring);
+        assert!(!ui.test_image);
+        apply_button(&mut ui, UiButton::ModeToggle);
+        assert!(ui.test_image);
+        assert!(!ui.test_complex);
+        assert!(!ui.test_ring);
+        apply_button(&mut ui, UiButton::ModeToggle);
+        assert!(!ui.test_image);
+        assert!(!ui.test_complex);
+        assert!(!ui.test_ring);
 
         apply_button(&mut ui, UiButton::PageToggle);
         assert!(!ui.high_refresh);
@@ -1282,6 +1653,21 @@ mod tests {
     }
 
     #[test]
+    fn footer_left_label_names_next_test_page() {
+        let mut ui = UiState::default();
+        // Boots to image page; label points at the next page (bar).
+        assert_eq!(footer_left_label(&ui), "BAR TEST");
+        apply_button(&mut ui, UiButton::ModeToggle);
+        assert_eq!(footer_left_label(&ui), "RING TEST");
+        apply_button(&mut ui, UiButton::ModeToggle);
+        assert_eq!(footer_left_label(&ui), "COMPLEX");
+        apply_button(&mut ui, UiButton::ModeToggle);
+        assert_eq!(footer_left_label(&ui), "IMAGE TEST");
+        apply_button(&mut ui, UiButton::ModeToggle);
+        assert_eq!(footer_left_label(&ui), "BAR TEST");
+    }
+
+    #[test]
     fn renders_all_pages_with_theme_background() {
         let mut complex = demo_scene(true, false, 500);
         complex.ui.test_complex = true;
@@ -1290,12 +1676,160 @@ mod tests {
             demo_scene(true, false, 500),
             demo_scene(true, true, 250),
             complex,
+            image_scene(0),
         ];
         for scene in pages {
             let mut fb = vec![0u16; W * H];
             render(&mut fb, &scene);
             assert_eq!(fb[0], raw(BG));
             assert!(fb.iter().any(|&pixel| pixel != raw(BG)));
+        }
+    }
+
+    #[test]
+    fn image_full_render_blits_frame_pixels_and_draws_background_footer() {
+        let scene = image_scene(0);
+        let mut fb = vec![0u16; W * H];
+        render(&mut fb, &scene);
+
+        let x0 = usize::from(IMAGE_X);
+        let y0 = usize::from(IMAGE_Y);
+        for (col, row) in [(0usize, 0usize), (224, 0), (0, 224), (112, 112), (224, 224)] {
+            assert_eq!(
+                fb[(y0 + row) * W + x0 + col],
+                asset_pixel(0, col, row),
+                "frame 0 pixel ({col},{row})"
+            );
+        }
+        // Outside the 225x225 image stays the theme background.
+        assert_eq!(fb[0], raw(BG));
+        assert_eq!(fb[y0 * W + x0 - 1], raw(BG));
+        assert_eq!(fb[y0 * W + x0 + usize::from(IMAGE_SIZE)], raw(BG));
+        assert_eq!(fb[(y0 - 1) * W + x0], raw(BG));
+        assert_eq!(fb[(y0 + usize::from(IMAGE_SIZE)) * W + x0], raw(BG));
+
+        // Full-frame path still draws the footer button strip.
+        let button_px = fb[(BUTTON_Y as usize + BUTTON_H as usize / 2) * W + PAGE_X as usize + 10];
+        assert_eq!(button_px, raw(SURFACE_VARIANT));
+    }
+
+    #[test]
+    fn image_rect_update_writes_new_frame_and_leaves_outside_untouched() {
+        let scene0 = image_scene(0);
+        let mut fb = vec![0u16; W * H];
+        render(&mut fb, &scene0);
+
+        let x0 = usize::from(IMAGE_X);
+        let y0 = usize::from(IMAGE_Y);
+        let anchor = y0 * W + x0;
+        assert_eq!(fb[anchor], asset_pixel(0, 0, 0));
+        let footer_idx = (BUTTON_Y as usize + BUTTON_H as usize / 2) * W + PAGE_X as usize + 10;
+        let outside_above = (y0 - 1) * W + x0;
+        let outside_side = y0 * W + x0 - 1;
+        let bg_pixel = fb[0];
+        let footer_pixel = fb[footer_idx];
+        let above_pixel = fb[outside_above];
+        let side_pixel = fb[outside_side];
+
+        let scene1 = image_scene(1);
+        render_rect(&mut fb, &scene1, IMAGE_RECT);
+
+        assert_eq!(fb[anchor], asset_pixel(1, 0, 0));
+        assert_ne!(asset_pixel(1, 0, 0), asset_pixel(0, 0, 0));
+        assert_eq!(fb[(y0 + 224) * W + x0 + 224], asset_pixel(1, 224, 224));
+        assert_eq!(fb[0], bg_pixel);
+        assert_eq!(fb[footer_idx], footer_pixel);
+        assert_eq!(fb[outside_above], above_pixel);
+        assert_eq!(fb[outside_side], side_pixel);
+
+        assert_eq!(
+            dirty_rects(Some(&scene0), &scene1).as_slice(),
+            &[IMAGE_RECT]
+        );
+    }
+
+    #[test]
+    fn image_page_clipped_generic_rect_paints_bg_and_clipped_image_only() {
+        let scene = image_scene(0);
+        let marker = 0x1234u16;
+        let mut fb = vec![marker; W * H];
+        render_rect(&mut fb, &scene, PAGE_RECT);
+
+        let x0 = usize::from(IMAGE_X);
+        let y0 = usize::from(IMAGE_Y);
+        assert_eq!(fb[y0 * W + x0], asset_pixel(0, 0, 0));
+        assert_eq!(fb[(y0 + 224) * W + x0 + 224], asset_pixel(0, 224, 224));
+        assert_eq!(fb[PAGE_Y as usize * W + PAGE_X as usize], raw(BG));
+        assert_eq!(fb[0], marker);
+        assert_eq!(fb[BUTTON_Y as usize * W + PAGE_X as usize], marker);
+
+        // A rect intersecting only part of the image (away from the
+        // top-left badge) repaints that clip and leaves the rest of the
+        // framebuffer untouched.
+        let mut partial_fb = vec![marker; W * H];
+        let partial_col = usize::from(IMAGE_X) + 120;
+        let partial_row = usize::from(IMAGE_Y) + 100;
+        let partial = PixelRect::new(partial_col as u16, partial_row as u16, 10, 10);
+        render_rect(&mut partial_fb, &scene, partial);
+        for row in 0..10usize {
+            for col in 0..10usize {
+                assert_eq!(
+                    partial_fb[(partial_row + row) * W + partial_col + col],
+                    asset_pixel(0, 120 + col, 100 + row)
+                );
+            }
+        }
+        assert_eq!(partial_fb[partial_row * W + partial_col + 10], marker);
+        assert_eq!(partial_fb[(partial_row + 10) * W + partial_col], marker);
+        assert_eq!(partial_fb[0], marker);
+    }
+
+    #[test]
+    fn image_page_draws_frame_counter_badge_inside_top_left() {
+        let scene = image_scene(0);
+        let mut fb = vec![0u16; W * H];
+        render(&mut fb, &scene);
+        assert_eq!(FRAME_BADGE_RECT, PixelRect::new(71, 43, 34, 18));
+        let x0 = usize::from(FRAME_BADGE_RECT.x);
+        let y0 = usize::from(FRAME_BADGE_RECT.y);
+        let mut has_bg = false;
+        let mut has_white = false;
+        for row in 0..usize::from(FRAME_BADGE_RECT.height) {
+            for col in 0..usize::from(FRAME_BADGE_RECT.width) {
+                let p = fb[(y0 + row) * W + x0 + col];
+                has_bg |= p == raw(BG);
+                has_white |= p == raw(WHITE);
+            }
+        }
+        assert!(has_bg, "badge must have opaque dark background");
+        assert!(has_white, "badge must draw white frame label glyphs");
+        // Badge sits inside IMAGE_RECT: neighboring image pixel stays visible.
+        assert_eq!(fb[y0 * W + x0 - 1], asset_pixel(0, 3, 4));
+    }
+
+    #[test]
+    fn cached_image_render_matches_flash_path_all_frames_and_clips() {
+        let cache = FrameCache::load();
+        assert_eq!(cache.byte_len(), FRAMES.len());
+        let small = PixelRect::new(IMAGE_X + 120, IMAGE_Y + 100, 10, 7);
+        let badge_clip = PixelRect::new(FRAME_BADGE_X as u16 + 2, FRAME_BADGE_Y as u16 + 2, 12, 8);
+        for frame in 0..FRAME_COUNT as u8 {
+            let scene = image_scene(frame);
+            let mut flash_full = vec![0u16; W * H];
+            let mut cached_full = vec![0u16; W * H];
+            render(&mut flash_full, &scene);
+            render_with_cache(&mut cached_full, &scene, &cache);
+            assert_eq!(flash_full, cached_full, "full frame {frame}");
+            for rect in [IMAGE_RECT, small, badge_clip, PAGE_RECT] {
+                let mut flash_part = vec![0x5a5a; W * H];
+                let mut cached_part = vec![0x5a5a; W * H];
+                render_rect(&mut flash_part, &scene, rect);
+                render_rect_with_cache(&mut cached_part, &scene, rect, &cache);
+                assert_eq!(
+                    flash_part, cached_part,
+                    "clipped frame {frame} rect {rect:?}"
+                );
+            }
         }
     }
 

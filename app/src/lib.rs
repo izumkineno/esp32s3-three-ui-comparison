@@ -12,7 +12,10 @@ extern crate alloc;
 pub mod model;
 pub mod ui;
 
-pub use model::{MonitorSnapshot, SystemMonitorModel, SystemMonitorModelHandle};
+pub use model::{
+    next_image_frame, MonitorSnapshot, SystemMonitorModel, SystemMonitorModelHandle,
+    IMAGE_FRAME_COUNT,
+};
 
 use mirui::core::cache::MaxSize;
 use mirui::core::resource::ResourceManager;
@@ -42,9 +45,11 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     let handle = app
         .add_model(SystemMonitorModel::from_snapshot(&initial))
         .finish();
+    app.world.insert_resource(crate::ui::FrameCache::load());
     app.with_widget(crate::ui::quadrant_ring_render::view());
     app.with_widget(crate::ui::spark_art_render::view());
     app.with_widget(crate::ui::tile_art_render::view());
+    app.with_widget(crate::ui::frame_art_render::view());
     let root = app.spawn_root().id();
     app.compose(root, ui::build_dashboard(handle.clone()));
     handle

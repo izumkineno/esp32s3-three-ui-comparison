@@ -4,8 +4,9 @@
 
 use alloc::format;
 
-use mirui::prelude::*;
+use mirui::prelude::backend::{ColorFormat, Texture};
 use mirui::prelude::draw::*;
+use mirui::prelude::*;
 use mirui::render::Paint;
 use mirui::ui::theme::{ColorToken, ThemedColor};
 
@@ -25,8 +26,8 @@ pub(crate) fn format_uptime(uptime_s: u64) -> alloc::string::String {
 /// Sparkline bar heights (px): `24 + 18*sin(i * 2pi/32)` rounded,
 /// mirrored by the embedded-graphics twin's `SPARK_H` table.
 const SPARK_H: [i32; 32] = [
-    24, 28, 31, 34, 37, 39, 41, 42, 42, 42, 41, 39, 37, 34, 31, 28, 24, 20, 17, 14, 11, 9, 7, 6,
-    6, 6, 7, 9, 11, 14, 17, 20,
+    24, 28, 31, 34, 37, 39, 41, 42, 42, 42, 41, 39, 37, 34, 31, 28, 24, 20, 17, 14, 11, 9, 7, 6, 6,
+    6, 7, 9, 11, 14, 17, 20,
 ];
 
 /// Height of sparkline bar `idx` at animation percent `pct` (0..=99):
@@ -65,10 +66,14 @@ pub(crate) fn tile_color(idx: usize, pct: u8) -> ColorToken {
 // outermost rows sit mid-panel where the chord is widest. (The
 // original top-left anchoring at padding 28 clipped glyphs at
 // the curved bezel.)
+// Safe-area-aware symmetric vertical padding: 24 px + the target's
+// 12 px top/bottom round-panel inset leaves the same 0.5 px centering
+// slack as desktop's 28 px, so the 230 px page starts at y=36.5 on
+// both surface kinds (image at y=36.5+2.5=39). Horizontal stays 52.
 #[compose]
 pub(crate) fn build_dashboard(model: model!(SystemMonitorModel)) {
     ui! {
-        Column (grow: 1.0, padding: Padding::hv_px(52, 28), gap: 6, justify: JustifyContent::Center, align: AlignItems::Center, bg_color: ColorToken::Surface) {
+        Column (grow: 1.0, padding: Padding::hv_px(52, 24), gap: 6, justify: JustifyContent::Center, align: AlignItems::Center) {
             View (width: 256, height: 230) {
                 Column (visible: ${ !model.high_refresh() }, width: 256, height: Dimension::FULL, gap: 6, justify: JustifyContent::Center, align: AlignItems::Center) {
             Text ("ESP32-S3 MONITOR", font_size: 13, text_color: ColorToken::OnSurfaceVariant)
@@ -133,7 +138,7 @@ pub(crate) fn build_dashboard(model: model!(SystemMonitorModel)) {
             }
                 }
                 Column (visible: ${ model.high_refresh() }, width: 256, height: Dimension::FULL, gap: 10, justify: JustifyContent::Center, align: AlignItems::Center) {
-                    Stack (visible: ${ model.test_ring() && !model.test_complex() }, width: 230, height: 230) {
+                    Stack (visible: ${ model.test_ring() && !model.test_complex() && !model.test_image() }, width: 230, height: 230) {
                         Column (width: 230, height: 230) {
                             Row (width: 230, height: 115) {
                                 QuadrantRing (width: 115, height: 115, start_deg: ${ Fixed::from_int(270) }, from: ${ quadrant_overlap(model.anim_pct(), 270).0 }, to: ${ quadrant_overlap(model.anim_pct(), 270).1 })
@@ -150,13 +155,13 @@ pub(crate) fn build_dashboard(model: model!(SystemMonitorModel)) {
                             Text (text: ${ if model.fps() > 0 { format!("{:.1} ms / frame", 1000.0 / f32::from(model.fps())) } else { format!("-- ms / frame") } }, capacity: 32, font_size: 10)
                         }
                     }
-                    Column (visible: ${ !model.test_ring() && !model.test_complex() }, width: 256, gap: 6, align: AlignItems::Center) {
+                    Column (visible: ${ !model.test_ring() && !model.test_complex() && !model.test_image() }, width: 256, gap: 6, align: AlignItems::Center) {
                         Text ("FPS", font_size: 16, text_color: ColorToken::OnSurfaceVariant)
                         Text (text: ${ format!("{}", model.fps()) }, capacity: 16, font_size: 72)
                         Text (text: ${ if model.fps() > 0 { format!("{:.1} ms / frame", 1000.0 / f32::from(model.fps())) } else { format!("-- ms / frame") } }, capacity: 32, font_size: 10)
                         ProgressBar (width: 256, height: 14, value: ${ Fixed::from_int(i32::from(model.anim_pct())) / Fixed::from_int(100) })
                     }
-                    Column (visible: ${ model.test_complex() }, width: 256, height: Dimension::FULL, gap: 4, justify: JustifyContent::Center, align: AlignItems::Center) {
+                    Column (visible: ${ model.test_complex() && !model.test_image() }, width: 256, height: Dimension::FULL, gap: 4, justify: JustifyContent::Center, align: AlignItems::Center) {
                         Row (width: 256, justify: JustifyContent::SpaceBetween) {
                             Text ("COMPLEX TEST", font_size: 13, text_color: ColorToken::OnSurfaceVariant)
                             Text (text: ${ format!("F{} FPS{}", i32::from(model.anim_pct()) * 10, model.fps()) }, capacity: 16, font_size: 13)
@@ -200,11 +205,20 @@ pub(crate) fn build_dashboard(model: model!(SystemMonitorModel)) {
                         }
                         TileArt (width: 256, height: 44, anim: ${ Fixed::from_int(i32::from(model.anim_pct())) })
                     }
+                    Column (visible: ${ model.test_image() }, width: 256, height: Dimension::FULL) {
+                        // The vertically centred page View starts at
+                        // y=36.5 in this layout, so a 2.5 px top inset
+                        // lands the frame at absolute y=39 (x=52+15=67)
+                        // per the 225x225 at (67,39) contract. The
+                        // 1/6..6/6 frame badge is painted inside FrameArt
+                        // so the changing label never triggers text layout.
+                        FrameArt (id: "frame_art", left: 15, top: ${ Dimension::Px(Fixed::from_f32(2.5)) }, width: 225, height: 225, frame_index: ${ Fixed::from_int(i32::from(model.image_frame())) })
+                    }
                 }
             }
             Row (gap: 8, align: AlignItems::Center) {
                 Button (visible: ${ model.high_refresh() }, width: 130, height: 34, normal_color: ColorToken::SurfaceVariant, pressed_color: ColorToken::Primary, text_color: ColorToken::OnSurface) on Tap { model.toggle_test_mode(); } {
-                    Text (text: ${ if model.test_complex() { "BAR TEST" } else if model.test_ring() { "COMPLEX" } else { "RING TEST" } }, font_size: 13, text_color: ColorToken::OnSurface)
+                    Text (text: ${ if model.test_image() { "BAR TEST" } else if model.test_complex() { "IMAGE TEST" } else if model.test_ring() { "COMPLEX" } else { "RING TEST" } }, font_size: 13, text_color: ColorToken::OnSurface)
                 }
                 Button (normal_color: ColorToken::SurfaceVariant, pressed_color: ColorToken::Primary, text_color: ColorToken::OnSurface) on Tap { model.toggle_high_refresh(); } {
                     Text (text: ${ if model.high_refresh() { "DASHBOARD" } else { "FPS TEST" } }, font_size: 13)
@@ -217,7 +231,11 @@ pub(crate) fn build_dashboard(model: model!(SystemMonitorModel)) {
 
 #[cfg(test)]
 mod tests {
-    use super::{complex_pct, format_uptime, spark_height, split_uptime, tile_color};
+    use super::{
+        complex_pct, format_uptime, spark_height, split_uptime, tile_color, FRAMES, FRAME_BYTES,
+        FRAME_COUNT, FRAME_SIDE,
+    };
+    use mirui::prelude::backend::{ColorFormat, Texture};
     use mirui::ui::theme::ColorToken;
 
     #[test]
@@ -250,6 +268,119 @@ mod tests {
         assert_eq!(tile_color(0, 0), ColorToken::Primary);
         assert_eq!(tile_color(1, 0), ColorToken::Success);
         assert_eq!(tile_color(0, 10), ColorToken::Success);
+    }
+
+    #[test]
+    fn frame_asset_is_six_225_square_rgb565_frames() {
+        assert_eq!(FRAME_COUNT, usize::from(crate::IMAGE_FRAME_COUNT));
+        assert_eq!(FRAMES.len(), FRAME_BYTES * FRAME_COUNT);
+        for frame in 0..FRAME_COUNT {
+            let start = frame * FRAME_BYTES;
+            assert!(Texture::from_static(
+                &FRAMES[start..start + FRAME_BYTES],
+                FRAME_SIDE,
+                FRAME_SIDE,
+                ColorFormat::RGB565Swapped,
+            )
+            .is_ok());
+        }
+    }
+
+    #[test]
+    fn image_page_places_at_67_39_and_renders_frames() {
+        use crate::MonitorSnapshot;
+        use alloc::{rc::Rc, vec::Vec};
+        use core::cell::RefCell;
+        use mirui::app::{App, StepOutcome};
+        use mirui::surface::framebuf::FramebufSurface;
+        use mirui::surface::SafeAreaInsets;
+        use mirui::types::{Fixed, PhysicalRect, Rect, Viewport};
+        use mirui::ui::render_system::try_update_layout;
+        use mirui::ui::ComputedRect;
+
+        let captured = Rc::new(RefCell::new(Vec::<u8>::new()));
+        let sink = Rc::clone(&captured);
+        let surface = FramebufSurface::with_format(
+            360,
+            360,
+            ColorFormat::RGB565Swapped,
+            move |buf: &[u8], _area: PhysicalRect| {
+                *sink.borrow_mut() = buf.to_vec();
+            },
+        );
+        let mut app = App::builder(surface)
+            .with_fonts(crate::font_manager())
+            .build();
+        app.with_default_systems();
+        let snapshot = MonitorSnapshot {
+            heap_total_kib: 320,
+            psram_total_kib: 8192,
+            flash_total_kib: 16384,
+            ..MonitorSnapshot::default()
+        };
+        let handle = crate::install(&mut app, snapshot);
+
+        // Desktop/headless has no insets; the target BoardSurface reserves
+        // 12 px top/bottom. Both must center the page so the 2.5 px inset
+        // puts FrameArt at integer absolute (67, 39, 225, 225).
+        for insets in [
+            SafeAreaInsets::default(),
+            SafeAreaInsets {
+                top: Fixed::from_int(12),
+                right: Fixed::ZERO,
+                bottom: Fixed::from_int(12),
+                left: Fixed::ZERO,
+            },
+        ] {
+            app.world.insert_resource(insets);
+            let root = app.root.expect("root");
+            try_update_layout(&mut app.world, root, &Viewport::new(360, 360, Fixed::ONE)).unwrap();
+            let frame = app.world.find_by_id("frame_art").expect("frame_art entity");
+            let rect = app.world.get::<ComputedRect>(frame).unwrap().0;
+            assert_eq!(
+                rect,
+                Rect {
+                    x: Fixed::from_int(67),
+                    y: Fixed::from_int(39),
+                    w: Fixed::from_int(225),
+                    h: Fixed::from_int(225),
+                },
+                "insets={insets:?}"
+            );
+        }
+
+        let mut presented = false;
+        for _ in 0..8 {
+            if matches!(app.try_step(), Ok(StepOutcome::Presented)) {
+                presented = true;
+                break;
+            }
+        }
+        assert!(presented, "boot image page must present");
+        let px = |x: usize, y: usize| -> u16 {
+            let fb = captured.borrow();
+            let off = (y * 360 + x) * 2;
+            u16::from_be_bytes([fb[off], fb[off + 1]])
+        };
+        assert_eq!(px(67, 39), 0x1863, "frame_01 top-left pixel");
+        assert_eq!(px(67 + 112, 39 + 112), 0x62ed, "frame_01 center pixel");
+        assert_eq!(px(72, 52), 0x10a3, "frame badge surface pixel");
+        assert_ne!(px(76, 45), 0x10a3, "frame badge '1' glyph pixel");
+
+        handle.set_image_frame(1);
+        let mut presented = false;
+        for _ in 0..8 {
+            if matches!(app.try_step(), Ok(StepOutcome::Presented)) {
+                presented = true;
+                break;
+            }
+        }
+        assert!(presented, "frame update must present");
+        assert_eq!(px(67, 39), 0x2083, "frame_02 top-left pixel");
+        assert_eq!(px(67 + 112, 39 + 112), 0xa494, "frame_02 center pixel");
+        // Root background still fills the panel after removing the
+        // redundant page-Column fill (#17171d -> RGB565 0x10a3).
+        assert_eq!(px(0, 0), 0x10a3, "root background pixel");
     }
 }
 
@@ -371,11 +502,7 @@ struct SparkArt {
 }
 
 #[view(component = SparkArt, name = "SparkArt", priority = 60)]
-pub(crate) fn spark_art_render(
-    art: component!(),
-    theme: res!(mirui::ui::Theme),
-    paint: paint!(),
-) {
+pub(crate) fn spark_art_render(art: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
     let rect = paint.rect();
     let state = paint.state();
     let pct = art.anim.to_int().clamp(0, 99) as u8;
@@ -418,17 +545,12 @@ struct TileArt {
 }
 
 #[view(component = TileArt, name = "TileArt", priority = 60)]
-pub(crate) fn tile_art_render(
-    art: component!(),
-    theme: res!(mirui::ui::Theme),
-    paint: paint!(),
-) {
+pub(crate) fn tile_art_render(art: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
     let rect = paint.rect();
     let state = paint.state();
     let pct = art.anim.to_int().clamp(0, 99) as u8;
     for idx in 0..16usize {
-        let color =
-            ThemedColor::Token(tile_color(idx, pct)).resolve_in(&theme, state);
+        let color = ThemedColor::Token(tile_color(idx, pct)).resolve_in(&theme, state);
         let mut area = rect;
         area.x = rect.x + Fixed::from_int(2 + (idx % 8) as i32 * 32);
         area.y = rect.y + Fixed::from_int((idx / 8) as i32 * 24);
@@ -445,3 +567,142 @@ pub(crate) fn tile_art_render(
     }
 }
 
+/// 225x225 RGB565 big-endian animation frames (6 frames, MSB-first).
+const FRAMES: &[u8] = include_bytes!("../../assets/frames_225_rgb565be.bin");
+const FRAME_SIDE: u16 = 225;
+const FRAME_BYTES: usize = FRAME_SIDE as usize * FRAME_SIDE as usize * 2;
+const FRAME_COUNT: usize = 6;
+
+/// Boot-loaded copy of the six raw frames. The 607,500 B allocation
+/// lands in PSRAM on the target (larger than internal heaps) so each
+/// frame blit is a PSRAM-to-PSRAM row copy instead of a slow XIP flash
+/// read. Flashed asset stays the compile-time source of truth.
+pub(crate) struct FrameCache {
+    bytes: alloc::vec::Vec<u8>,
+}
+
+impl FrameCache {
+    pub(crate) fn load() -> Self {
+        Self {
+            bytes: FRAMES.to_vec(),
+        }
+    }
+}
+
+/// 5x7 bitmap rows for the frame badge's variable leading digit.
+fn badge_digit_rows(digit: u8) -> [u8; 7] {
+    match digit {
+        1 => [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e],
+        2 => [0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f],
+        3 => [0x1e, 0x01, 0x01, 0x0e, 0x01, 0x01, 0x1e],
+        4 => [0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02],
+        5 => [0x1f, 0x10, 0x10, 0x1e, 0x01, 0x01, 0x1e],
+        _ => [0x0e, 0x10, 0x10, 0x1e, 0x11, 0x11, 0x0e],
+    }
+}
+
+const BADGE_SLASH_ROWS: [u8; 7] = [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10];
+
+/// Image-test page as one paint-only component: blits the selected
+/// 225x225 RGB565 frame 1:1 into the widget rect (one node, one
+/// binding; the blit hits the row memcpy fast path on the sw backend)
+/// and paints the 1/6..6/6 frame badge over its top-left corner.
+#[component]
+#[derive(Default)]
+struct FrameArt {
+    #[property]
+    pub frame_index: Fixed,
+}
+
+#[view(component = FrameArt, name = "FrameArt", priority = 60)]
+pub(crate) fn frame_art_render(
+    art: component!(),
+    frames: res!(FrameCache),
+    theme: res!(mirui::ui::Theme),
+    paint: paint!(),
+) {
+    let rect = paint.rect();
+    let frame = art.frame_index.to_int().clamp(0, (FRAME_COUNT - 1) as i32) as usize;
+    let start = frame * FRAME_BYTES;
+    let bytes = &frames.bytes[start..start + FRAME_BYTES];
+    if let Ok(texture) =
+        Texture::from_ref(bytes, FRAME_SIDE, FRAME_SIDE, ColorFormat::RGB565Swapped)
+    {
+        paint.draw(&DrawCommand::Blit {
+            pos: Point {
+                x: rect.x,
+                y: rect.y,
+            },
+            size: Point {
+                x: rect.w,
+                y: rect.h,
+            },
+            transform: paint.transform(),
+            quad: paint.quad(),
+            texture: &texture,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        });
+    }
+
+    // Frame-number badge inset 4 px at the image's top-left corner
+    // (absolute 71,43,34x18), painted after the blit so it overlays the
+    // pixels and stays inside the image's dirty rect. The 5x7 glyphs
+    // are drawn as Fill runs (2x scale), avoiding per-frame text layout.
+    let state = paint.state();
+    let badge_bg = ThemedColor::Token(ColorToken::Surface).resolve_in(&theme, state);
+    let badge_fg = ThemedColor::Token(ColorToken::OnSurface).resolve_in(&theme, state);
+    let badge = Rect {
+        x: rect.x + Fixed::from_int(4),
+        y: rect.y + Fixed::from_int(4),
+        w: Fixed::from_int(34),
+        h: Fixed::from_int(18),
+    };
+    paint.draw(&DrawCommand::Fill {
+        area: badge,
+        transform: paint.transform(),
+        quad: None,
+        color: badge_bg,
+        radius: Fixed::from_int(3),
+        opa: 255,
+    });
+    let glyphs = [
+        badge_digit_rows((frame + 1) as u8),
+        BADGE_SLASH_ROWS,
+        badge_digit_rows(6),
+    ];
+    let text_x = badge.x + Fixed::from_int(1);
+    let text_y = badge.y + Fixed::from_int(2);
+    for (glyph_index, rows) in glyphs.iter().enumerate() {
+        let origin_x = text_x + Fixed::from_int(glyph_index as i32 * 11);
+        for (row, bits) in rows.iter().enumerate() {
+            let row_y = text_y + Fixed::from_int(row as i32 * 2);
+            let mut col = 0i32;
+            while col < 5 {
+                if bits & (1 << (4 - col)) == 0 {
+                    col += 1;
+                    continue;
+                }
+                let run_start = col;
+                while col < 5 && (bits & (1 << (4 - col))) != 0 {
+                    col += 1;
+                }
+                let run = col - run_start;
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect {
+                        x: origin_x + Fixed::from_int(run_start * 2),
+                        y: row_y,
+                        w: Fixed::from_int(run * 2),
+                        h: Fixed::from_int(2),
+                    },
+                    transform: paint.transform(),
+                    quad: None,
+                    color: badge_fg,
+                    radius: Fixed::ZERO,
+                    opa: 255,
+                });
+            }
+        }
+    }
+}

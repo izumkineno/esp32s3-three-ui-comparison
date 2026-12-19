@@ -13,6 +13,8 @@
 | [mirui-frame-timing.md](mirui-frame-timing.md) | mirui 单帧耗时 Mermaid 图：release 稳态阶段拆分（input/systems/layout/render/flush/seed/wall）与 layout/render/input 深挖子项 | 需要一眼看清 mirui 时间花在哪、评估下一步优化杠杆时 |
 | [three-ui-bar-benchmark.md](three-ui-bar-benchmark.md) | 三套 UI 框架（mirui / Slint / embedded-graphics）条形进度条 FPS 测试对比：整体 FPS/CPU/内存/体积与内部阶段/渲染/输入参数 | 横向比较三套 UI、查内部渲染/输入/推送参数或规划 embedded-graphics 优化时 |
 | [three-ui-complex-benchmark.md](three-ui-complex-benchmark.md) | 三套 UI 框架复杂画面上限对比：统一复杂测试页（整页动画）实测排序反转、框架成本缩放、flush 硬地板、mirui 工具链 ICE 与选型速查 | 决定复杂界面用哪个框架、评估全屏动画帧率上限时 |
+| [three-ui-image-benchmark.md](three-ui-image-benchmark.md) | 三套 UI 框架图片帧循环测试页（IMAGE TEST）实测：6×225×225 帧 + `1/6..6/6` 帧号角标默认开机循环、各框架最快图像路径（PSRAM 缓存/静态纹理/直写 framebuffer）、FPS/内存/flush 对比与优化前后 | 测试图片渲染能力、比较三套 UI 图像路径或规划 DMA 写屏时 |
+| [three-ui-framework-comparison-report.md](three-ui-framework-comparison-report.md) | 三套 UI 框架综合对比与选型报告：汇总条形/复杂/图片页实测，比较性能、内存、体积、开发体验、工具链风险，给出场景选型与优化优先级 | 做 UI 框架选型、架构评审、向他人解释三套框架优劣时 |
 
 ## 推荐阅读顺序
 
@@ -20,6 +22,7 @@
 2. **mirui 指南前半（§1–§3）** —— 了解 mirui 的结构与桌面端用法，先在 PC 上把共享 UI 库跑起来。
 3. **mirui 指南后半（§4–§7）** —— ESP32-S3 适配差距、必须自备的宿主契约（分配器/时钟/触摸/字体）、坑清单与落地顺序。
 4. **性能优化记录（选读）** —— 已跑通基础界面、需要复盘或继续优化帧率时，读优化记录确认当前上限与未实施候选（DMA、Slint transform 免布局等）。
+5. **综合对比报告（选型/评审前优先）** —— 需要决定三套 UI 框架取舍、向团队汇报或规划下一步优化时，读 [three-ui-framework-comparison-report.md](three-ui-framework-comparison-report.md)，再按需回查各专项基准文档。
 
 ## 上游参考（不在本目录内）
 

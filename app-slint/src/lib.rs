@@ -24,6 +24,10 @@ use slint::SharedString;
 
 slint::include_modules!();
 
+/// Number of frames on the looping image test page (`frame_01.png`
+/// .. `frame_06.png`, indexed by `image-frame` 0..=5).
+pub const IMAGE_FRAME_COUNT: i32 = 6;
+
 /// One sampled instant of system resource usage — the plain-data
 /// contract between a firmware sampler and this UI. Mirrors the
 /// field set of the mirui app's `MonitorSnapshot` by design (same
@@ -110,6 +114,11 @@ pub fn apply_complex(ui: &Dashboard, anim_milli: u16, fps: u16) {
     ui.set_c3_frac(f32::from(pcts[3]) / 100.0);
 }
 
+/// Advance the looping image-test frame index, wrapping `5 -> 0`.
+pub fn next_image_frame(frame: i32) -> i32 {
+    (frame + 1).rem_euclid(IMAGE_FRAME_COUNT)
+}
+
 fn ratio(used: u32, total: u32) -> f32 {
     if total == 0 {
         0.0
@@ -135,7 +144,9 @@ pub fn format_uptime(uptime_s: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{complex_pct, format_uptime, ratio, split_uptime};
+    use super::{
+        complex_pct, format_uptime, next_image_frame, ratio, split_uptime, IMAGE_FRAME_COUNT,
+    };
 
     #[test]
     fn splits_uptime() {
@@ -170,5 +181,16 @@ mod tests {
         assert_eq!(complex_pct(750, 0), 50);
         assert_eq!(complex_pct(0, 1), 50);
         assert_eq!(complex_pct(0, 4), 0);
+    }
+
+    #[test]
+    fn next_image_frame_cycles_zero_to_five() {
+        let mut frame = 0;
+        for expected in 1..IMAGE_FRAME_COUNT {
+            frame = next_image_frame(frame);
+            assert_eq!(frame, expected);
+        }
+        assert_eq!(next_image_frame(IMAGE_FRAME_COUNT - 1), 0);
+        assert_eq!(next_image_frame(-1), 0);
     }
 }

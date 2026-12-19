@@ -1,5 +1,7 @@
 # 三套 UI 框架条形进度条测试对比（mirui / Slint / embedded-graphics）
 
+> 后续变更说明（2026-12-19）：三套固件之后默认启动到新增的 image 帧循环测试页，测试页顺序改为 bar → ring → complex → image → bar（见根目录 README）。下文数据与复现步骤保留当时 bar 页默认开机的实测语境；若用当前固件复现，需先按左按钮切到 bar 页，或暂时将各框架 `test_image` 默认值改回 `false`。
+
 > 适用范围：`wsesp32-rs` 三套解耦 UI 固件（`targets/esp32s3` = mirui、`targets/esp32s3-slint` = Slint、`targets/esp32s3-eg` = embedded-graphics）在 Waveshare ESP32-S3-Touch-LCD-1.85C 上的 **条形（BAR）FPS 测试页** release 实测对比。
 > 事实出处：2026-12-19 通过 `scripts/flash-switch.ps1` 依次切换三者、`.omc/scripts/readport.ps1` 采集 16 s 串口日志得到；原始日志见 `.omc/logs/bench-mirui-20261219.log`、`bench-slint-20261219.log`、`bench-eg-phase2-20261219.log`、`bench-eg-diag3-20261219.log`。除标注“历史探针”的数据外，均为本次板上实测；阶段均值已剔除启动预热窗口。
 
