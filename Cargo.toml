@@ -1,0 +1,23 @@
+[workspace]
+members = ["app", "app-eg", "app-slint", "targets/desktop", "targets/esp32s3", "targets/esp32s3-eg", "targets/esp32s3-slint"]
+resolver = "2"
+
+[workspace.dependencies]
+mirui = { path = "../mirui", default-features = false, features = ["log-max-level-off"] }
+
+[profile.dev]
+opt-level        = "s"
+debug            = 0
+strip            = "debuginfo"
+incremental      = false
+
+[profile.release]
+codegen-units    = 1
+debug            = 0
+strip            = "debuginfo"
+debug-assertions = false
+incremental      = false
+lto              = "fat"
+opt-level        = "z"
+overflow-checks  = false
+panic            = "abort"
