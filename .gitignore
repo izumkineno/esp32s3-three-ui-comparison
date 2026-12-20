@@ -1,2 +1,5 @@
 .omc
 target
+
+# oma docs generated artifacts
+docs/generated/
