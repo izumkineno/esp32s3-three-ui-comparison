@@ -10,7 +10,7 @@
 | [ESP32-S3-Touch-LCD-1.85C-hardware.md](ESP32-S3-Touch-LCD-1.85C-hardware.md) | 板级硬件事实：芯片/存储、ST77916 QSPI 屏与 CST816 触摸、引脚总表、电源/音频/存储、官方资料链接、本地 Demo 驱动位置 | 任何板级开发前；查引脚、外设地址、驱动出处 |
 | [mirui-guide.md](mirui-guide.md) | mirui UI 库调研：workspace 结构与 crate 地图、依赖配方、`#[compose]`/`ui!` 用法、状态/事件/主题/控件/字体、ESP32-S3 移植适配与注意事项清单 | 决定技术栈、写第一个界面、往板上移植 UI 时 |
 | [fps-optimization-mirui-slint.md](fps-optimization-mirui-slint.md) | 帧率优化记录：条形基准下 mirui（paint-only 条带、TP_INT 门控、脏矩形增量推送）与 Slint（`[SPHASE]` 分阶段分布）的过程、实测结果与未实施候选 | 复盘帧率结论、重启环形或 DMA/Slint 免布局改造时 |
-| [mirui-frame-timing.md](mirui-frame-timing.md) | mirui 单帧耗时 Mermaid 图：release 稳态阶段拆分（input/systems/layout/render/flush/seed/wall）与 layout/render/input 深挖子项 | 需要一眼看清 mirui 时间花在哪、评估下一步优化杠杆时 |
+| [mirui-frame-timing.md](mirui-frame-timing.md) | mirui 单帧耗时图与 mirui-core BAR 实测：遍历计数、指标刷新、Flash 运行时频率与 IRAM 代码位置对照 | 区分稳态帧与周期性卡顿、评估取指开销和片内空间代价时 |
 | [three-ui-bar-benchmark.md](three-ui-bar-benchmark.md) | 三套 UI 框架（mirui / Slint / embedded-graphics）条形进度条 FPS 测试对比：整体 FPS/CPU/内存/体积与内部阶段/渲染/输入参数 | 横向比较三套 UI、查内部渲染/输入/推送参数或规划 embedded-graphics 优化时 |
 | [three-ui-complex-benchmark.md](three-ui-complex-benchmark.md) | 三套 UI 框架复杂画面上限对比：统一复杂测试页（整页动画）实测排序反转、框架成本缩放、flush 硬地板、mirui 工具链 ICE 与选型速查 | 决定复杂界面用哪个框架、评估全屏动画帧率上限时 |
 | [three-ui-image-benchmark.md](three-ui-image-benchmark.md) | 三套 UI 框架图片帧循环测试页（IMAGE TEST）实测：6×225×225 帧 + `1/6..6/6` 帧号角标默认开机循环、各框架最快图像路径（PSRAM 缓存/静态纹理/直写 framebuffer）、FPS/内存/flush 对比与优化前后 | 测试图片渲染能力、比较三套 UI 图像路径或规划 DMA 写屏时 |

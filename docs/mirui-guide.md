@@ -253,7 +253,7 @@ app.set_theme(theme);   // 或 register_theme 后按 id 切换
 | 芯片 | 仅 ESP32-C3（RISC-V `riscv32imc-unknown-none-elf`，`esp32c3-animation` 示例）完整工程，维护在外部仓 `W-Mai/mirui-examples` | ESP32-S3（Xtensa LX7）：仓库内无 S3 工程、无 Xtensa cfg，文档只说「复制 C3 目标目录改三元组/HAL」（`docs/zh/quickstart.md:292-297`）；S3 性能数字为宿主成本 ×15–30 估算，非实测，Xtensa 性能门禁明确缺失（`docs/zh/timing-diagnostics.md:173,191`） |
 | 屏幕接口 | SPI 屏（ST7735S 128×128，26 MHz 局部刷新） | QSPI 屏 ST77916（360×360），引脚/复位细节见 [硬件文档](ESP32-S3-Touch-LCD-1.85C-hardware.md) |
 | 输入 | `FramebufSurface` 无输入（`poll_event` 恒 `None`） | CST816 I2C 电容触摸（TP_INT=GPIO4），必须自理事件注入 |
-| 唯一 ESP32 专属 cfg | `cfg(mirui_esp32c3)` 仅把 4 个 ECS 查询函数塞进 esp-hal C3 的 `.rwtext` 段省 IRAM（`src/ecs/world.rs:26-68`，启用法见 `docs/zh/porting.md:906-915`） | **不要照抄**：该段名是 C3 链接脚本语义，Xtensa 不适用 `[待验证]` |
+| 唯一 ESP32 专属 cfg | `cfg(mirui_esp32c3)` 仅把 4 个 ECS 查询函数放进 esp-hal C3 的 `.rwtext` 段（`src/ecs/world.rs:26-68`，启用法见 `docs/zh/porting.md:906-915`） | 不要在 S3 上启用 C3 cfg。S3 的 esp-hal 1.1.1 链接脚本也有 `.rwtext`，已用 [BAR 取指对照](mirui-frame-timing.md) 验证；要同时计算共享 SRAM 中的栈空间代价。 |
 
 结论：UI 层（共享库）与数据通路完全可移植，但板级层（工具链、QSPI 驱动、触摸、时钟、分配器）需要按 ESP32-S3 从零对接，无现成工程可抄。
 
