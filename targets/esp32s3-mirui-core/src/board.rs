@@ -243,6 +243,7 @@ pub fn init(peripherals: Peripherals) -> BoardPeripherals {
     // ST77916 QSPI panel (pins selected here; protocol in `display`).
     let display = display::init(
         peripherals.SPI2,
+        peripherals.DMA_CH1,
         peripherals.GPIO40,
         peripherals.GPIO46,
         peripherals.GPIO45,

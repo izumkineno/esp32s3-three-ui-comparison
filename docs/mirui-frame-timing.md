@@ -60,3 +60,10 @@ flowchart LR
 - 二分验证：仅摘掉 build_bind compose → wall 6.32 ms 全量恢复；绑定值按可见性门控为恒 0 → 6.83 ms 无效，税在绑定求值/通知冲刷机制本身，而非 prop 变更副作用。
 - 修复：绑定只订阅派生信号 `bind_anim`——model 新增字段，主循环仅在 `PAGE_BIND` 页时更新（`app-mirui-core/src/model.rs`、`app-mirui-core/src/ui.rs`、`targets/esp32s3-mirui-core/src/main.rs`）。修复后 bar input ~0.36 ms、wall ~6.3 ms、fps 134；BIND 页本身 37.3 ms 不变。
 - 通则：隐藏子树只许订阅"在它可见时才变化"的信号，或走 poke 直写（bar 的 `set_bar_anim` 模式）。日志：`.omc/logs/bar-now-6pages.log`、`bar-nobind.log`、`bar-gated.log`、`bar-derived3.log`、`bind-derived.log`。
+
+## 2026-12-20：同步 DMA 实测（app-mirui-core，B2 同步变体）
+
+- 实现：`targets/esp32s3-mirui-core/src/display.rs` 换 `SpiDmaBus`（GDMA CH1、同步等待、静态 DRAM bounce 1024B），整行一发替代 64B FIFO 分块；mirui 核心接口不动。初始化探针/80MHz 切换全程走 DMA bus。
+- bar（256×14）：flush 0.809 → 0.848 ms，无收益（小矩形下 DMA 建立开销与扫描占主导）。
+- ring（230×230 bbox）：flush 10.25 → 9.11 ms（−1.1 ms），wall 34.68 → 33.60 ms。
+- 结论：flush 剩余大头不在 SPI 线上（`FLUSH_MS last` 写段仅 2–3 ms），而在 surface 的 S3 影子扫描 memcmp + 影子拷贝（~106KB PSRAM 两趟）。异步 DMA 至多再隐藏写段；缩小脏 bbox（象限级失效）同时削减扫描/拷贝/写三项，优先级高于异步 DMA。

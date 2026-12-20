@@ -3,9 +3,11 @@
 //! Hardware dependencies: ST77916 controller on SPI2 in QSPI half-duplex
 //! mode (command phase single-line, pixel phase quad), manual CS, panel
 //! reset released via the TCA9554 expander before [`init`] runs
-//! (`board.rs` sequences it). No DMA channel is allocated: transfers are
-//! blocking/CPU-driven (plan B1), which also makes PSRAM-framebuffer
-//! reads cache-coherent by construction (plan §4.2).
+//! (`board.rs` sequences it). Transfers run on GDMA channel DMA_CH1
+//! through a synchronous `SpiDmaBus` (plan B2 sync variant): the bus
+//! copies each transfer into a static DRAM bounce buffer and waits
+//! for completion, so PSRAM framebuffer reads still happen on-CPU
+//! (cache-coherent) and only the SPI wire time is offloaded.
 //!
 //! Ported from `esp_slint/bsp/src/drivers/display/mod.rs` +
 //! `panel_init.rs` with the Slint types, I2C/TCA9554 boot sequencing,
@@ -25,12 +27,13 @@
 
 use esp_hal::{
     delay::Delay,
+    dma::{DmaDescriptor, DmaRxBuf, DmaTxBuf},
     gpio::{
         interconnect::{PeripheralInput, PeripheralOutput},
         Level, Output, OutputConfig, OutputPin,
     },
-    peripherals::SPI2,
-    spi::master::{Address, Command, Config as SpiConfig, DataMode, Spi},
+    peripherals::{DMA_CH1, SPI2},
+    spi::master::{Address, Command, Config as SpiConfig, DataMode, Spi, SpiDmaBus},
     time::Rate,
     Blocking,
 };
@@ -39,13 +42,38 @@ use mirui::types::PhysicalRect;
 pub const LCD_WIDTH: usize = 360;
 pub const LCD_HEIGHT: usize = 360;
 
-/// Pixels per `half_duplex_write` call (esp_slint `display/mod.rs:35`).
-/// At 2 bytes/pixel this is exactly the esp-hal 64 B blocking SPI FIFO
-/// limit (`esp-hal-1.1.1/src/spi/master/mod.rs:111`, `:1305-1306`) —
-/// any wider single transfer hard-errors with `FifoSizeExeeded`.
-/// Chunking is therefore mandatory, not optional (plan B1).
-const PIXELS_PER_SPI_CHUNK: usize = 32;
-const SPI_CHUNK_BYTES: usize = PIXELS_PER_SPI_CHUNK * 2;
+/// GDMA bounce capacities. TX holds one full panel row
+/// (360 px * 2 B = 720 B) so `write_window` issues one DMA transfer
+/// per row instead of 64 B FIFO chunks; RX only serves the 4-byte
+/// ID probe during init. Each GDMA descriptor covers <= 4095 B, so
+/// the descriptor counts below are comfortably above the minimum.
+const DMA_TX_BUF_BYTES: usize = 1024;
+const DMA_RX_BUF_BYTES: usize = 64;
+
+#[repr(align(4))]
+struct DmaBounce<const N: usize>([u8; N]);
+
+static mut TX_BOUNCE: DmaBounce<DMA_TX_BUF_BYTES> = DmaBounce([0; DMA_TX_BUF_BYTES]);
+static mut TX_DESCRIPTORS: [DmaDescriptor; 4] = [DmaDescriptor::EMPTY; 4];
+static mut RX_BOUNCE: DmaBounce<DMA_RX_BUF_BYTES> = DmaBounce([0; DMA_RX_BUF_BYTES]);
+static mut RX_DESCRIPTORS: [DmaDescriptor; 2] = [DmaDescriptor::EMPTY; 2];
+
+/// Builds the synchronous DMA bus over an already pin-routed
+/// blocking SPI (all runtime + init transfers are sync-waited, so
+/// single-buffer semantics are unchanged). Panics if the static
+/// descriptor/buffer sets are inconsistent — a programming error,
+/// not a runtime condition.
+fn dma_bus(spi: Spi<'static, Blocking>, channel: DMA_CH1<'static>) -> SpiDmaBus<'static, Blocking> {
+    let tx_descriptors = unsafe { &mut *core::ptr::addr_of_mut!(TX_DESCRIPTORS) };
+    let tx_buffer = unsafe { &mut (*core::ptr::addr_of_mut!(TX_BOUNCE)).0 };
+    let tx_buf =
+        DmaTxBuf::new(tx_descriptors, tx_buffer).expect("DISPLAY: DMA TX buffer init failed");
+    let rx_descriptors = unsafe { &mut *core::ptr::addr_of_mut!(RX_DESCRIPTORS) };
+    let rx_buffer = unsafe { &mut (*core::ptr::addr_of_mut!(RX_BOUNCE)).0 };
+    let rx_buf =
+        DmaRxBuf::new(rx_descriptors, rx_buffer).expect("DISPLAY: DMA RX buffer init failed");
+    SpiDmaBus::new(spi.with_dma(channel), rx_buf, tx_buf)
+}
 
 const LCD_OPCODE_WRITE_COMMAND: u8 = 0x02;
 const LCD_OPCODE_READ_COMMAND: u8 = 0x0B;
@@ -54,7 +82,7 @@ const LCD_OPCODE_WRITE_COLOR: u8 = 0x32;
 /// ST77916 QSPI panel handle. The backlight is NOT part of this struct
 /// (esp_slint embedded it, `display/mod.rs:41-45`); see `backlight.rs`.
 pub struct St77916Display {
-    spi: Spi<'static, Blocking>,
+    spi: SpiDmaBus<'static, Blocking>,
     cs: Output<'static>,
 }
 
@@ -69,6 +97,7 @@ pub struct St77916Display {
 /// `unwrap()`s (`display/mod.rs:93,197`).
 pub fn init(
     spi2: SPI2<'static>,
+    dma_channel: DMA_CH1<'static>,
     sck: impl PeripheralOutput<'static>,
     sio0: impl PeripheralInput<'static> + PeripheralOutput<'static>,
     sio1: impl PeripheralInput<'static> + PeripheralOutput<'static>,
@@ -93,6 +122,7 @@ pub fn init(
     .with_sio1(sio1)
     .with_sio2(sio2)
     .with_sio3(sio3);
+    let spi = dma_bus(spi, dma_channel);
 
     let cs = Output::new(cs, Level::High, OutputConfig::default());
 
@@ -221,13 +251,14 @@ impl St77916Display {
     /// Streams one physical rect of the RGB565Swapped framebuffer
     /// (`fb`, row stride = [`LCD_WIDTH`] * 2 bytes) to the panel.
     ///
-    /// Chunked blocking transfer (plan B1): CS goes low before the 0x2C
-    /// memory-write command and stays low across EVERY chunk of the
-    /// rect; it goes high after the last chunk — and, on any chunk or
-    /// command error, BEFORE the error propagates (mirroring esp_slint
-    /// `display/mod.rs:278-299`; never leave CS low mid-rect, which
-    /// would corrupt the next command). Every `half_duplex_write` is
-    /// <= 64 B (FIFO limit; see [`SPI_CHUNK_BYTES`]).
+    /// Per-row GDMA transfer (plan B2 sync): CS goes low before the
+    /// 0x2C memory-write command and stays low across EVERY row of
+    /// the rect; it goes high after the last row — and, on any row
+    /// or command error, BEFORE the error propagates (mirroring
+    /// esp_slint `display/mod.rs:278-299`; never leave CS low
+    /// mid-rect, which would corrupt the next command). Each row
+    /// (<= 720 B) is one synchronous DMA transfer out of the bounce
+    /// buffer (`SpiDmaBus` copies the row slice in and waits).
     ///
     /// `area` must lie inside the panel (mirui clips dirty rects to
     /// `physical_size` before calling `flush`); empty rects are a no-op
@@ -281,22 +312,20 @@ impl St77916Display {
         for row in 0..h {
             let row_start = (y0 + row) * row_stride + x0 * 2;
             let row_bytes = &fb[row_start..row_start + w * 2];
-            for chunk in row_bytes.chunks(SPI_CHUNK_BYTES) {
-                if let Err(error) = self.spi.half_duplex_write(
-                    DataMode::Quad,
-                    Command::None,
-                    Address::None,
-                    0,
-                    chunk,
-                ) {
-                    esp_println::println!(
-                        "[WARN][{}] DISPLAY: pixel write failed: {:?}",
-                        module_path!(),
-                        error
-                    );
-                    self.cs.set_high();
-                    return Err(error);
-                }
+            if let Err(error) = self.spi.half_duplex_write(
+                DataMode::Quad,
+                Command::None,
+                Address::None,
+                0,
+                row_bytes,
+            ) {
+                esp_println::println!(
+                    "[WARN][{}] DISPLAY: pixel write failed: {:?}",
+                    module_path!(),
+                    error
+                );
+                self.cs.set_high();
+                return Err(error);
             }
         }
 

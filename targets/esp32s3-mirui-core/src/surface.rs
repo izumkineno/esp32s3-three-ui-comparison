@@ -390,9 +390,12 @@ impl Surface for BoardSurface {
     }
 
     fn begin_flush(&mut self) -> Result<(), RenderError> {
-        // Blocking CPU-driven transport: no outstanding transfer to wait
-        // for, and no DMA => no D-Cache Clean either (see module docs
-        // for the invariant the future B2 DMA path must add here).
+        // Synchronous GDMA transport (`display.rs` SpiDmaBus): no
+        // transfer is ever outstanding when this runs, so nothing to
+        // wait for. No D-Cache Clean either: the DMA source is the
+        // DRAM bounce buffer the CPU filled this call, never the
+        // PSRAM framebuffer directly. (An async path reading PSRAM
+        // directly would have to Clean here or at issue time.)
         Ok(())
     }
 
