@@ -9,6 +9,7 @@ rustflags = [
 
 [env]
 ESP_LOG = "info"
+ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
 
 [unstable]
 build-std = ["core", "alloc"]

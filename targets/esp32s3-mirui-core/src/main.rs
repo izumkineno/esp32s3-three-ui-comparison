@@ -38,6 +38,37 @@ fn used_kib(total: u32, cap: esp_alloc::MemoryCapability) -> u32 {
     total.saturating_sub(free) / 1024
 }
 
+/// Walk-probe accumulator (`walk-probe` feature only): phase-ns sums
+/// plus exact `WalkProbeStats` counter sums over the counted frames.
+/// Printed once as a single `[WALK]` line; never used otherwise.
+#[cfg(feature = "walk-probe")]
+#[derive(Default)]
+struct WalkProbeAgg {
+    input_ns: u64,
+    systems_ns: u64,
+    layout_ns: u64,
+    render_ns: u64,
+    flush_ns: u64,
+    seed_prev_ns: u64,
+    visible_dirty_candidates: u64,
+    visible_dirty_ancestor_steps: u64,
+    collect_full_calls: u64,
+    collect_full_nodes: u64,
+    collect_subtree_scan_nodes: u64,
+    collect_paint_only_calls: u64,
+    collect_paint_only_candidates: u64,
+    collect_paint_only_updates: u64,
+    ack_full_calls: u64,
+    ack_full_nodes: u64,
+    ack_paint_only_calls: u64,
+    ack_paint_only_updates: u64,
+    layout_refresh_nodes: u64,
+    render_regions: u64,
+    render_node_entries: u64,
+    render_skipped_nodes: u64,
+    render_view_paints: u64,
+}
+
 
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) -> ! {
@@ -97,6 +128,27 @@ async fn main(_spawner: Spawner) -> ! {
         used_kib(heap_internal_total, esp_alloc::MemoryCapability::Internal),
         used_kib(psram_total, esp_alloc::MemoryCapability::External),
     );
+    // Walk probe (diagnostic-only, `walk-probe` feature): request
+    // phase timings, boot straight to the BAR page (one advance:
+    // dashboard -> BAR), then aggregate 30 steady-state Presented
+    // BAR frames in the loop below. The first Presented frame is
+    // discarded as warmup (see the Presented arm). No reporter
+    // plugin is installed; firmware behavior is otherwise unchanged.
+    #[cfg(feature = "walk-probe")]
+    app.request_timings(true);
+    // boot-bar: same single dashboard -> BAR advance, no request_timings.
+    #[cfg(any(feature = "walk-probe", feature = "boot-bar"))]
+    handle.next_page();
+    #[cfg(feature = "walk-probe")]
+    let mut walk_agg = WalkProbeAgg::default();
+    #[cfg(feature = "walk-probe")]
+    let mut walk_ops: u32 = 0;
+    #[cfg(feature = "walk-probe")]
+    let mut walk_windows: u8 = 0;
+    #[cfg(feature = "walk-probe")]
+    let mut walk_warmed = false;
+    #[cfg(feature = "walk-probe")]
+    let walk_done = false;
 
     let mut steps: u64 = 0;
     let mut window_presented: u64 = 0;
@@ -105,12 +157,103 @@ async fn main(_spawner: Spawner) -> ! {
     loop {
         let step_start_us = board::board_uptime_ns() / 1000;
         let result = app.try_step();
+        #[cfg(feature = "walk-probe")]
+        let walk_frame_stats = mirui::core::perf::take_walk_probe_stats();
         let step_us = (board::board_uptime_ns() / 1000).saturating_sub(step_start_us);
         window_busy_us += step_us;
         match result {
             Ok(StepOutcome::Presented) => {
                 steps += 1;
                 window_presented += 1;
+                #[cfg(feature = "walk-probe")]
+                if !walk_done {
+                    if !walk_warmed {
+                        // First BAR frame is the page-switch/full
+                        // first paint (plus any install-time work):
+                        // discard its timings and drain the counters
+                        // so the 30 counted frames are steady-state
+                        // BAR animation frames only.
+                        walk_warmed = true;
+                    } else {
+                        if let Some(timings) =
+                            app.world.resource::<mirui::ecs::FrameTimings>()
+                        {
+                            walk_agg.input_ns += timings.input_ns().unwrap_or(0);
+                            walk_agg.systems_ns += timings.systems_ns().unwrap_or(0);
+                            walk_agg.layout_ns += timings.layout_ns().unwrap_or(0);
+                            walk_agg.render_ns += timings.render_ns().unwrap_or(0);
+                            walk_agg.flush_ns += timings.flush_ns().unwrap_or(0);
+                            walk_agg.seed_prev_ns += timings.seed_prev_ns().unwrap_or(0);
+                        }
+                        let stats = walk_frame_stats;
+                        walk_agg.visible_dirty_candidates +=
+                            u64::from(stats.visible_dirty_candidates);
+                        walk_agg.visible_dirty_ancestor_steps +=
+                            u64::from(stats.visible_dirty_ancestor_steps);
+                        walk_agg.collect_full_calls += u64::from(stats.collect_full_calls);
+                        walk_agg.collect_full_nodes += u64::from(stats.collect_full_nodes);
+                        walk_agg.collect_subtree_scan_nodes +=
+                            u64::from(stats.collect_subtree_scan_nodes);
+                        walk_agg.collect_paint_only_calls +=
+                            u64::from(stats.collect_paint_only_calls);
+                        walk_agg.collect_paint_only_candidates +=
+                            u64::from(stats.collect_paint_only_candidates);
+                        walk_agg.collect_paint_only_updates +=
+                            u64::from(stats.collect_paint_only_updates);
+                        walk_agg.ack_full_calls += u64::from(stats.ack_full_calls);
+                        walk_agg.ack_full_nodes += u64::from(stats.ack_full_nodes);
+                        walk_agg.ack_paint_only_calls +=
+                            u64::from(stats.ack_paint_only_calls);
+                        walk_agg.ack_paint_only_updates +=
+                            u64::from(stats.ack_paint_only_updates);
+                        walk_agg.layout_refresh_nodes +=
+                            u64::from(stats.layout_refresh_nodes);
+                        walk_agg.render_regions += u64::from(stats.render_regions);
+                        walk_agg.render_node_entries +=
+                            u64::from(stats.render_node_entries);
+                        walk_agg.render_skipped_nodes +=
+                            u64::from(stats.render_skipped_nodes);
+                        walk_agg.render_view_paints +=
+                            u64::from(stats.render_view_paints);
+                        walk_ops += 1;
+                        if walk_ops >= 30 {
+                            walk_windows += 1;
+                            esp_println::println!(
+                                "[WALK] window={} ops={} input_ns={} systems_ns={} layout_ns={} render_ns={} flush_ns={} seed_prev_ns={} visible_dirty_candidates={} visible_dirty_ancestor_steps={} collect_full_calls={} collect_full_nodes={} collect_subtree_scan_nodes={} collect_paint_only_calls={} collect_paint_only_candidates={} collect_paint_only_updates={} ack_full_calls={} ack_full_nodes={} ack_paint_only_calls={} ack_paint_only_updates={} layout_refresh_nodes={} render_regions={} render_node_entries={} render_skipped_nodes={} render_view_paints={}",
+                                walk_windows,
+                                walk_ops,
+                                walk_agg.input_ns,
+                                walk_agg.systems_ns,
+                                walk_agg.layout_ns,
+                                walk_agg.render_ns,
+                                walk_agg.flush_ns,
+                                walk_agg.seed_prev_ns,
+                                walk_agg.visible_dirty_candidates,
+                                walk_agg.visible_dirty_ancestor_steps,
+                                walk_agg.collect_full_calls,
+                                walk_agg.collect_full_nodes,
+                                walk_agg.collect_subtree_scan_nodes,
+                                walk_agg.collect_paint_only_calls,
+                                walk_agg.collect_paint_only_candidates,
+                                walk_agg.collect_paint_only_updates,
+                                walk_agg.ack_full_calls,
+                                walk_agg.ack_full_nodes,
+                                walk_agg.ack_paint_only_calls,
+                                walk_agg.ack_paint_only_updates,
+                                walk_agg.layout_refresh_nodes,
+                                walk_agg.render_regions,
+                                walk_agg.render_node_entries,
+                                walk_agg.render_skipped_nodes,
+                                walk_agg.render_view_paints,
+                            );
+                            walk_ops = 0;
+                            walk_agg = WalkProbeAgg::default();
+                            if walk_windows >= 6 {
+                                walk_windows = 0;
+                            }
+                        }
+                    }
+                }
             }
             Ok(StepOutcome::Idle) => {
                 Timer::after_millis(5).await;
