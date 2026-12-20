@@ -56,7 +56,7 @@ $bin = Join-Path $root "target/xtensa-esp32s3-none-elf/release/$elf"
 if (-not (Test-Path $bin)) { throw "firmware not found: $bin (build first, or drop -SkipBuild)" }
 
 Write-Host "Flashing $Target ($elf) -> $Port ..."
-& espflash flash -p $Port --flash-size 16mb $bin
+& espflash flash -p $Port --flash-size 16mb --flash-mode dio --flash-freq 80mhz $bin
 if ($LASTEXITCODE -ne 0) { throw "espflash failed for $Target (exit $LASTEXITCODE)" }
 
 Write-Host "Done: $Target firmware flashed (board rebooted into it)."

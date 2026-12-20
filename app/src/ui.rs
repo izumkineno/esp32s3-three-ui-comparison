@@ -159,7 +159,7 @@ pub(crate) fn build_dashboard(model: model!(SystemMonitorModel)) {
                         Text ("FPS", font_size: 16, text_color: ColorToken::OnSurfaceVariant)
                         Text (text: ${ format!("{}", model.fps()) }, capacity: 16, font_size: 72)
                         Text (text: ${ if model.fps() > 0 { format!("{:.1} ms / frame", 1000.0 / f32::from(model.fps())) } else { format!("-- ms / frame") } }, capacity: 32, font_size: 10)
-                        ProgressBar (width: 256, height: 14, value: ${ Fixed::from_int(i32::from(model.anim_pct())) / Fixed::from_int(100) })
+                        BarProgress (width: 256, height: 14, anim: ${ Fixed::ZERO })
                     }
                     Column (visible: ${ model.test_complex() && !model.test_image() }, width: 256, height: Dimension::FULL, gap: 4, justify: JustifyContent::Center, align: AlignItems::Center) {
                         Row (width: 256, justify: JustifyContent::SpaceBetween) {
@@ -705,4 +705,74 @@ pub(crate) fn frame_art_render(
             }
         }
     }
+}
+
+/// Bar-test progress fill as one paint-only node (ui1 transplant):
+/// the shell pokes `anim` (permille 0..9999) directly — world prop
+/// write + visual invalidate — instead of flowing the animation
+/// through a model binding effect every step (~0.8 ms/step measured
+/// on ui1). The ui! binding stays constant ZERO; geometry is fixed
+/// (256x14) and the fill width is computed in paint from the node's
+/// own rect, so no layout binding is involved.
+#[component]
+#[derive(Default)]
+pub struct BarProgress {
+    #[property]
+    pub anim: Fixed,
+}
+
+#[view(component = BarProgress, name = "BarProgress", priority = 60)]
+pub(crate) fn bar_progress_render(bar: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
+    let rect = paint.rect();
+    let state = paint.state();
+    let track = ThemedColor::Token(ColorToken::SurfaceVariant).resolve_in(&theme, state);
+    let fill_color = ThemedColor::Token(ColorToken::Primary).resolve_in(&theme, state);
+    paint.draw(&DrawCommand::Fill {
+        area: rect,
+        transform: paint.transform(),
+        quad: None,
+        color: track,
+        radius: Fixed::ZERO,
+        opa: 255,
+    });
+    let permille = bar.anim.to_int().clamp(0, 9_999);
+    let filled = Rect {
+        x: rect.x,
+        y: rect.y,
+        w: rect.w * Fixed::from_int(permille) / Fixed::from_int(10_000),
+        h: rect.h,
+    };
+    if filled.w > Fixed::ZERO {
+        paint.draw(&DrawCommand::Fill {
+            area: filled,
+            transform: paint.transform(),
+            quad: None,
+            color: fill_color,
+            radius: Fixed::ZERO,
+            opa: 255,
+        });
+    }
+}
+
+/// Direct anim poke for the shell loop: writes the prop and issues
+/// the same visual invalidation the binding commit would, without
+/// the per-step reactive effect chain. Returns true when changed.
+pub fn set_bar_anim(
+    world: &mut mirui::ecs::World,
+    entity: mirui::ecs::Entity,
+    anim: Fixed,
+) -> bool {
+    match world.get_mut::<BarProgress>(entity) {
+        Some(bar) if bar.anim != anim => {
+            bar.anim = anim;
+            world.invalidate_visual(entity);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The (single) BarProgress entity, resolved once after install.
+pub fn bar_progress_entity(world: &mirui::ecs::World) -> Option<mirui::ecs::Entity> {
+    world.query::<BarProgress>().iter().next().map(|(entity, _)| entity)
 }

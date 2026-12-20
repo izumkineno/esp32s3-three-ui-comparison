@@ -1312,6 +1312,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedded-dma"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "994f7e5b5cb23521c22304927195f236813053eb9c065dd2226a32ba64695446"
+dependencies = [
+ "stable_deref_trait",
+]
+
+[[package]]
+name = "embedded-draw-target"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "748264a4284c70371da5e8cc0fdcf4b5ef5cedff75ac132eee228f133633fd7b"
+dependencies = [
+ "critical-section",
+ "embedded-graphics-core",
+ "embedded-graphics-framebuf 0.3.0",
+]
+
+[[package]]
+name = "embedded-dsp"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c3038494bcff2cb0cd80781dcb34354a47bb4500cc02a31844b1c49dcc536e7"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "embedded-graphics"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1332,6 +1361,42 @@ checksum = "95743bef3ff70fcba3930246c4e6872882bbea0dcc6da2ca860112e0cd4bd09f"
 dependencies = [
  "az",
  "byteorder",
+]
+
+[[package]]
+name = "embedded-graphics-framebuf"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffe8bc885182acbe18c1831e3561b737e3d7fa55040a50dc8f80121d73801625"
+dependencies = [
+ "embedded-dma",
+ "embedded-graphics",
+]
+
+[[package]]
+name = "embedded-graphics-framebuf"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22354420f68727fa24d1e2741dae1e9a041065e80fb63b35a8d19c647a85be76"
+dependencies = [
+ "embedded-dma",
+ "embedded-graphics",
+]
+
+[[package]]
+name = "embedded-gui"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cedc02109054589aca9949c464c4b703c2ca7a00675f8870f4972a8f26c1188"
+dependencies = [
+ "critical-section",
+ "embedded-draw-target",
+ "embedded-dsp",
+ "embedded-graphics",
+ "embedded-graphics-core",
+ "embedded-graphics-framebuf 0.5.0",
+ "heapless 0.9.3",
+ "libm",
 ]
 
 [[package]]
@@ -3350,7 +3415,7 @@ dependencies = [
 
 [[package]]
 name = "miril"
-version = "0.62.0"
+version = "0.63.0"
 dependencies = [
  "mirui-schema",
  "proc-macro2",
@@ -3361,7 +3426,7 @@ dependencies = [
 
 [[package]]
 name = "mirui"
-version = "0.62.0"
+version = "0.63.0"
 dependencies = [
  "block2 0.6.2",
  "critical-section",
@@ -3393,7 +3458,7 @@ dependencies = [
 
 [[package]]
 name = "mirui-macros"
-version = "0.62.0"
+version = "0.63.0"
 dependencies = [
  "miril",
  "mirui-schema",
@@ -3405,11 +3470,11 @@ dependencies = [
 
 [[package]]
 name = "mirui-schema"
-version = "0.62.0"
+version = "0.63.0"
 
 [[package]]
 name = "mirx"
-version = "0.62.0"
+version = "0.63.0"
 dependencies = [
  "ttf-parser",
  "wide",
@@ -5256,6 +5321,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
+name = "static_cell"
+version = "2.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0530892bb4fa575ee0da4b86f86c667132a94b74bb72160f58ee5a4afec74c23"
+dependencies = [
+ "portable-atomic",
+]
+
+[[package]]
 name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6566,18 +6640,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "wsesp32-app-egui"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "embedded-gui",
+]
+
+[[package]]
+name = "wsesp32-app-mirui-core"
+version = "0.1.0"
+dependencies = [
+ "mirui",
+]
+
+[[package]]
 name = "wsesp32-app-slint"
 version = "0.1.0"
 dependencies = [
  "slint",
  "slint-build",
-]
-
-[[package]]
-name = "wsesp32-app-ui1"
-version = "0.1.0"
-dependencies = [
- "mirui",
 ]
 
 [[package]]
@@ -6620,6 +6702,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "wsesp32-esp32s3-egui"
+version = "0.1.0"
+dependencies = [
+ "embassy-executor",
+ "embassy-time",
+ "embedded-graphics",
+ "embedded-graphics-core",
+ "embedded-gui",
+ "esp-alloc",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-println",
+ "esp-rtos",
+ "log",
+ "static_cell",
+ "wsesp32-app-egui",
+]
+
+[[package]]
 name = "wsesp32-esp32s3-mini"
 version = "0.1.0"
 dependencies = [
@@ -6632,6 +6733,22 @@ dependencies = [
  "esp-rtos",
  "log",
  "mirui",
+]
+
+[[package]]
+name = "wsesp32-esp32s3-mirui-core"
+version = "0.1.0"
+dependencies = [
+ "embassy-executor",
+ "embassy-time",
+ "esp-alloc",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-println",
+ "esp-rtos",
+ "log",
+ "mirui",
+ "wsesp32-app-mirui-core",
 ]
 
 [[package]]
@@ -6648,22 +6765,6 @@ dependencies = [
  "log",
  "slint",
  "wsesp32-app-slint",
-]
-
-[[package]]
-name = "wsesp32-esp32s3-ui1"
-version = "0.1.0"
-dependencies = [
- "embassy-executor",
- "embassy-time",
- "esp-alloc",
- "esp-bootloader-esp-idf",
- "esp-hal",
- "esp-println",
- "esp-rtos",
- "log",
- "mirui",
- "wsesp32-app-ui1",
 ]
 
 [[package]]

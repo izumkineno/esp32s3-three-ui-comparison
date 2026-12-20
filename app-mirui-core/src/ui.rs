@@ -11,7 +11,8 @@ use mirui::render::Paint;
 use mirui::ui::theme::{ColorToken, ThemedColor};
 
 use crate::model::{
-    CoreModel, PAGE_BAR, PAGE_COMPLEX, PAGE_DASHBOARD, PAGE_IMAGE, PAGE_RING,
+    CoreModel, PAGE_BAR, PAGE_BIND, PAGE_COMPLEX, PAGE_DASHBOARD, PAGE_DRAG, PAGE_FULL,
+    PAGE_IMAGE, PAGE_LAYOUT, PAGE_LIST, PAGE_RING, PAGE_TEXT, PAGE_TRANSFORM,
 };
 
 /// 225x225 RGB565 big-endian animation frames (6 frames, MSB-first).
@@ -440,6 +441,10 @@ pub(crate) fn core_demo_render(
             // emits nothing here so its paint never replays beneath
             // the dynamic band's rect.
         }
+        PAGE_LAYOUT => {
+            // Drawn by the layout subtree in build_core (LayoutCell
+            // siblings under Column/Row); CoreDemo emits nothing.
+        }
         PAGE_RING => {
             macro_rules! ring_area {
                 ($start_deg:expr, $ox:expr, $oy:expr) => {{
@@ -602,6 +607,141 @@ pub(crate) fn core_demo_render(
             bd.push_u32(FRAME_COUNT as u32);
             let bb = bd.as_bytes();
             stamp!(19 + (34 - text_w(bb, 2)) / 2, 8, bb, 2, text_c);
+        }
+        PAGE_LIST => {
+            // 500 items auto-scrolled (pct maps to the full list):
+            // every row repaints each frame with a sub-row pixel
+            // offset, exercising scroll damage on a large tree.
+            stamp!(0, 2, b"LIST TEST 500", 2, subtext);
+            let total: i32 = 500;
+            let row_h: i32 = 26;
+            let scroll_px = pct * total * row_h / 100;
+            let first = scroll_px / row_h;
+            let sub = scroll_px % row_h;
+            for r in 0..9i32 {
+                let idx = (first + r) % total;
+                let y = 20 + r * row_h - sub;
+                let even = idx % 2 == 0;
+                fill_rect!(0, y, 256, row_h - 2, if even { fill } else { track }, 0);
+                let mut iv = NumBuf::new();
+                iv.push_u32(idx as u32);
+                let ib = iv.as_bytes();
+                stamp!(4, y + 5, ib, 2, if even { bg } else { text_c });
+                let hv = (idx * 37 + 11) % 100;
+                fill_rect!(52, y + 11, hv * 150 / 100, 5, if even { bg } else { fill }, 0);
+                let mut vv = NumBuf::new();
+                vv.push_u32(hv as u32);
+                vv.push_byte(b'%');
+                let vb = vv.as_bytes();
+                stamp!(214, y + 5, vb, 2, if even { bg } else { text_c });
+            }
+        }
+        PAGE_TEXT => {
+            // Dynamic stamped paragraph: content churns every
+            // frame (rotating lines + live counter), so the whole
+            // text block repaints continuously.
+            const LINES: [&[u8]; 8] = [
+                b"THE QUICK BROWN FOX JUMPS OVER LAZY DOG",
+                b"PACK MY BOX WITH FIVE DOZEN LIQUOR JUGS",
+                b"HOW VEXINGLY QUICK DAFT ZEBRAS JUMP!",
+                b"SPHINX OF BLACK QUARTZ JUDGE MY VOW",
+                b"THE FIVE BOXING WIZARDS JUMP QUICKLY",
+                b"JACKDAWS LOVE MY BIG SPHINX OF QUARTZ",
+                b"MR JOCK TV QUIZ PHD BAGS FEW LYNX",
+                b"WALTZ BAD NYMPH FOR QUICK JIGS VEX",
+            ];
+            stamp!(0, 2, b"TEXT TEST", 2, subtext);
+            let mut c = NumBuf::new();
+            c.push_str("TICK ");
+            c.push_u32((pct * 7919).max(0) as u32);
+            let cb = c.as_bytes();
+            stamp!(256 - text_w(cb, 2), 2, cb, 2, text_c);
+            let shift = (pct / 8) as usize;
+            for r in 0..15usize {
+                stamp!(0, 24 + r as i32 * 12, LINES[(r + shift) % 8], 1, text_c);
+            }
+            const WORDS: [&[u8]; 4] = [b"ALPHA", b"BRAVO", b"CHARLIE", b"DIGITS-0123"];
+            stamp!(0, 206, WORDS[(pct / 25) as usize % 4], 2, fill);
+        }
+        PAGE_BIND => {
+            // Grid drawn by the retained binding subtree in
+            // build_bind (BindCell single-prop bindings re-evaluate
+            // every anim tick); caption here.
+            stamp!((256 - text_w(b"BIND TEST 4", 2)) / 2, 4, b"BIND TEST 4", 2, subtext);
+        }
+        PAGE_DRAG => {
+            // Synthetic drag (auto-driven knob on a track with a
+            // ghost trail): continuous small-dirty moves across
+            // the full width, no real pointer events.
+            stamp!(0, 2, b"DRAG TEST", 2, subtext);
+            let tri = |p: i32| if p < 50 { p * 2 } else { (100 - p) * 2 };
+            let pos = tri(pct);
+            let knob_x = 12 + pos * 212 / 100;
+            fill_rect!(8, 104, 240, 16, track, 8);
+            fill_rect!(8, 104, (knob_x - 8 + 14).min(240), 16, fill, 8);
+            for k in 1..6i32 {
+                let gp = tri((pct + 100 - k * 3) % 100);
+                fill_rect!(12 + gp * 212 / 100 + 10, 110, 8, 8, outline, 4);
+            }
+            fill_rect!(knob_x, 98, 28, 28, fill, 14);
+            fill_rect!(knob_x + 10, 108, 8, 8, bg, 4);
+            let mut v = NumBuf::new();
+            v.push_str("POS ");
+            v.push_u32(pos.max(0) as u32);
+            v.push_byte(b'%');
+            let vb = v.as_bytes();
+            stamp!(0, 140, vb, 2, text_c);
+            stamp!(0, 214, b"SYNTHETIC DRAG (AUTO)", 1, subtext);
+        }
+        PAGE_TRANSFORM => {
+            // Rotating card rasterized scanline-by-scanline from
+            // integer rotation (36 x 10-degree steps): the whole
+            // card area repaints every frame.
+            const SIN36: [i32; 36] = [
+                0, 174, 342, 500, 643, 766, 866, 940, 985, 1000, 985, 940, 866, 766, 643, 500, 342,
+                174, 0, -174, -342, -500, -643, -766, -866, -940, -985, -1000, -985, -940, -866,
+                -766, -643, -500, -342, -174,
+            ];
+            const COS36: [i32; 36] = [
+                1000, 985, 940, 866, 766, 643, 500, 342, 174, 0, -174, -342, -500, -643, -766,
+                -866, -940, -985, -1000, -985, -940, -866, -766, -643, -500, -342, -174, 0, 174,
+                342, 500, 643, 766, 866, 940, 985,
+            ];
+            stamp!(0, 2, b"TRANSFORM TEST", 2, subtext);
+            fill_rect!(8, 30, 240, 180, track, 0);
+            let k = (pct * 36 / 100).min(35) as usize;
+            let (s, c) = (SIN36[k], COS36[k]);
+            let rot = |lx: i32, ly: i32| ((lx * c - ly * s) / 1000, (lx * s + ly * c) / 1000);
+            let mut ly = -48;
+            while ly <= 48 {
+                let (ax, ay) = rot(-78, ly);
+                let (bx, by) = rot(78, ly);
+                let x1 = 128 + ax.min(bx);
+                let x2 = 128 + ax.max(bx);
+                let yy = 124 + (ay + by) / 2;
+                let col = if ly % 16 == 0 { outline } else { fill };
+                fill_rect!(x1, yy - 2, x2 - x1, 4, col, 0);
+                ly += 4;
+            }
+            stamp!(0, 214, b"ROTATING CARD", 1, subtext);
+        }
+        PAGE_FULL => {
+            // Full-screen dirty: 16x12 cell grid recolored every
+            // tick, so damage + flush cover the whole panel.
+            let tick = pct / 4;
+            for cy in 0..12i32 {
+                for cx in 0..16i32 {
+                    let h = (cx * 31 + cy * 57 + tick * 13) % 4;
+                    let tok = match h {
+                        0 => ColorToken::Primary,
+                        1 => ColorToken::SurfaceVariant,
+                        2 => ColorToken::Outline,
+                        _ => ColorToken::Success,
+                    };
+                    let col = ThemedColor::Token(tok).resolve_in(&theme, state);
+                    fill_rect!(cx * 16, cy * 19, 16, 19, col, 0);
+                }
+            }
         }
         _ => {}
     }
@@ -898,6 +1038,131 @@ pub(crate) fn bar_bottom_render(bottom: component!(), theme: res!(mirui::ui::The
     stamp!((256 - text_w(b"TAP FOR NEXT PAGE", 1)) / 2, 40, b"TAP FOR NEXT PAGE", 1, subtext);
 }
 
+/// Layout-demo leaf (ui1 layout page): paint-only cell sized and
+/// positioned by the Column/Row containers in build_core, not by
+/// absolute coordinates. kind 0 = flex cell (letter + own laid-out
+/// width in px), 1 = header (title + layout mode), 2 = metric bar
+/// (frac fill + letter + value). tone picks the fill token.
+#[component]
+#[derive(Default)]
+struct LayoutCell {
+    #[property]
+    pub kind: Fixed,
+    #[property]
+    pub tone: Fixed,
+    #[property]
+    pub tag: Fixed,
+    #[property]
+    pub val: Fixed,
+    #[property]
+    pub frac: Fixed,
+}
+
+#[view(component = LayoutCell, name = "LayoutCell", priority = 60)]
+pub(crate) fn layout_cell_render(cell: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
+    let rect = paint.rect();
+    let state = paint.state();
+    let x0 = rect.x.to_int();
+    let y0 = rect.y.to_int();
+    let w = rect.w.to_int().max(0);
+    let h = rect.h.to_int().max(0);
+    let surface = ThemedColor::Token(ColorToken::Surface).resolve_in(&theme, state);
+    let track = ThemedColor::Token(ColorToken::SurfaceVariant).resolve_in(&theme, state);
+    let on_surface = ThemedColor::Token(ColorToken::OnSurface).resolve_in(&theme, state);
+    let on_variant = ThemedColor::Token(ColorToken::OnSurfaceVariant).resolve_in(&theme, state);
+    let outline = ThemedColor::Token(ColorToken::Outline).resolve_in(&theme, state);
+    let primary = ThemedColor::Token(ColorToken::Primary).resolve_in(&theme, state);
+    macro_rules! fill_rect {
+        ($x:expr, $y:expr, $w:expr, $h:expr, $color:expr, $radius:expr) => {{
+            let (fw, fh) = ($w, $h);
+            if fw > 0 && fh > 0 {
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect {
+                        x: Fixed::from_int(x0 + $x),
+                        y: Fixed::from_int(y0 + $y),
+                        w: Fixed::from_int(fw),
+                        h: Fixed::from_int(fh),
+                    },
+                    transform: paint.transform(),
+                    quad: None,
+                    color: $color,
+                    radius: Fixed::from_int($radius),
+                    opa: 255,
+                });
+            }
+        }};
+    }
+    macro_rules! stamp {
+        ($x:expr, $y:expr, $bytes:expr, $scale:expr, $color:expr $(,)?) => {{
+            let mut sx = $x;
+            for &raw in $bytes.iter() {
+                let c = raw.to_ascii_uppercase();
+                let rows = glyph(c);
+                for (row, bits) in rows.iter().enumerate() {
+                    let mut col = 0i32;
+                    while col < 5 {
+                        if bits & (1u8 << (4 - col)) == 0 {
+                            col += 1;
+                            continue;
+                        }
+                        let run_start = col;
+                        while col < 5 && (bits & (1u8 << (4 - col))) != 0 {
+                            col += 1;
+                        }
+                        let run = col - run_start;
+                        fill_rect!(sx + run_start * $scale, $y + row as i32 * $scale, run * $scale, $scale, $color, 0);
+                    }
+                }
+                sx += 6 * $scale;
+            }
+        }};
+    }
+    let text_w = |bytes: &[u8], scale: i32| -> i32 {
+        if bytes.is_empty() { 0 } else { bytes.len() as i32 * 6 * scale - scale }
+    };
+    let tone_fill = match cell.tone.to_int() {
+        0 => primary,
+        2 => on_variant,
+        3 => outline,
+        _ => track,
+    };
+    let tone_text = if cell.tone.to_int() == 1 { on_surface } else { surface };
+    let tag = cell.tag.to_int().clamp(0, 25);
+    let letter = [b'A' + tag as u8];
+    match cell.kind.to_int() {
+        1 => {
+            fill_rect!(0, 0, w, h, tone_fill, 0);
+            stamp!(6, (h - 14) / 2, b"LAYOUT TEST", 2, tone_text);
+            let mut v = NumBuf::new();
+            v.push_byte(b'M');
+            v.push_u32(cell.val.to_int().max(0) as u32);
+            let vb = v.as_bytes();
+            stamp!(w - 6 - text_w(vb, 2), (h - 14) / 2, vb, 2, tone_text);
+        }
+        2 => {
+            let frac = cell.frac.to_int().clamp(0, 100);
+            fill_rect!(0, 0, w, h, track, 0);
+            fill_rect!(0, 0, w * frac / 100, h, primary, 0);
+            stamp!(6, (h - 14) / 2, &letter, 2, surface);
+            let mut v = NumBuf::new();
+            v.push_u32(cell.val.to_int().max(0) as u32);
+            v.push_byte(b'%');
+            let vb = v.as_bytes();
+            stamp!(w - 6 - text_w(vb, 2), (h - 14) / 2, vb, 2, surface);
+        }
+        _ => {
+            fill_rect!(0, 0, w, h, tone_fill, 0);
+            stamp!(6, 6, &letter, 2, tone_text);
+            // Own laid-out width in px: changes with the mode's
+            // width table = proof the layout engine placed us.
+            let mut v = NumBuf::new();
+            v.push_u32(w as u32);
+            let vb = v.as_bytes();
+            stamp!(w - 6 - text_w(vb, 2), h - 20, vb, 2, tone_text);
+        }
+    }
+}
+
 #[compose]
 pub(crate) fn build_core(model: model!(CoreModel)) {
     ui! {
@@ -922,6 +1187,122 @@ pub(crate) fn build_core(model: model!(CoreModel)) {
                 BarDigits (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 62, width: 256, height: 70, fps: ${ Fixed::from_int(i32::from(model.fps())) }) on Tap { model.next_page(); }
                 BarProg (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 168, width: 256, height: 14, anim: ${ Fixed::ZERO }) on Tap { model.next_page(); }
                 BarBottom (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 182, width: 256, height: 48, fps: ${ Fixed::from_int(i32::from(model.fps())) }) on Tap { model.next_page(); }
+                Column (visible: ${ model.page() == PAGE_LAYOUT }, width: 256, height: 230, gap: 6) {
+                    LayoutCell (kind: ${ Fixed::from_int(1) }, tone: ${ Fixed::from_int(3) }, tag: ${ Fixed::from_int(0) }, val: ${ Fixed::from_int(i32::from(model.layout_mode())) }, frac: ${ Fixed::from_int(-1) }, width: 256, height: 28) on Tap { model.next_page(); }
+                    Row (width: 256, height: 54, gap: 6) {
+                        LayoutCell (kind: ${ Fixed::from_int(0) }, tone: ${ Fixed::from_int(0) }, tag: ${ Fixed::from_int(0) }, val: ${ Fixed::from_int(0) }, frac: ${ Fixed::from_int(-1) }, width: ${ Dimension::px(match model.layout_mode() { 0 => 81, 1 => 122, _ => 61 }) }, height: 54) on Tap { model.next_page(); }
+                        LayoutCell (kind: ${ Fixed::from_int(0) }, tone: ${ Fixed::from_int(1) }, tag: ${ Fixed::from_int(1) }, val: ${ Fixed::from_int(0) }, frac: ${ Fixed::from_int(-1) }, width: ${ Dimension::px(match model.layout_mode() { 0 => 81, 1 => 61, _ => 61 }) }, height: 54) on Tap { model.next_page(); }
+                        LayoutCell (kind: ${ Fixed::from_int(0) }, tone: ${ Fixed::from_int(2) }, tag: ${ Fixed::from_int(2) }, val: ${ Fixed::from_int(0) }, frac: ${ Fixed::from_int(-1) }, width: ${ Dimension::px(match model.layout_mode() { 0 => 82, 1 => 61, _ => 122 }) }, height: 54) on Tap { model.next_page(); }
+                    }
+                    Row (width: 256, height: 54, gap: 6) {
+                        LayoutCell (kind: ${ Fixed::from_int(0) }, tone: ${ Fixed::from_int(2) }, tag: ${ Fixed::from_int(3) }, val: ${ Fixed::from_int(0) }, frac: ${ Fixed::from_int(-1) }, width: ${ Dimension::px(match model.layout_mode() { 0 => 83, 1 => 167, _ => 125 }) }, height: 54) on Tap { model.next_page(); }
+                        LayoutCell (kind: ${ Fixed::from_int(0) }, tone: ${ Fixed::from_int(0) }, tag: ${ Fixed::from_int(4) }, val: ${ Fixed::from_int(0) }, frac: ${ Fixed::from_int(-1) }, width: ${ Dimension::px(match model.layout_mode() { 0 => 167, 1 => 83, _ => 125 }) }, height: 54) on Tap { model.next_page(); }
+                    }
+                    Column (width: 256, gap: 4) {
+                        LayoutCell (kind: ${ Fixed::from_int(2) }, tone: ${ Fixed::from_int(0) }, tag: ${ Fixed::from_int(3) }, val: ${ Fixed::from_int(i32::from(model.core0_pct())) }, frac: ${ Fixed::from_int(i32::from(model.core0_pct())) }, width: 256, height: 20) on Tap { model.next_page(); }
+                        LayoutCell (kind: ${ Fixed::from_int(2) }, tone: ${ Fixed::from_int(0) }, tag: ${ Fixed::from_int(4) }, val: ${ Fixed::from_int(i32::from(model.core1_pct())) }, frac: ${ Fixed::from_int(i32::from(model.core1_pct())) }, width: 256, height: 20) on Tap { model.next_page(); }
+                        LayoutCell (kind: ${ Fixed::from_int(2) }, tone: ${ Fixed::from_int(0) }, tag: ${ Fixed::from_int(7) }, val: ${ Fixed::from_int(((model.heap_used_kib() * 100) / model.heap_total_kib().max(1)) as i32) }, frac: ${ Fixed::from_int(((model.heap_used_kib() * 100) / model.heap_total_kib().max(1)) as i32) }, width: 256, height: 20) on Tap { model.next_page(); }
+                    }
+                }
+            }
+        }
+    };
+}
+
+/// Single-prop bind cell: one `${}` binding per cell drives both
+/// the bar fraction and the stamped value.
+#[component]
+#[derive(Default)]
+struct BindCell {
+    #[property]
+    pub v: Fixed,
+}
+
+#[view(component = BindCell, name = "BindCell", priority = 60)]
+pub(crate) fn bind_cell_render(cell: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
+    let rect = paint.rect();
+    let state = paint.state();
+    let x0 = rect.x.to_int();
+    let y0 = rect.y.to_int();
+    let w = rect.w.to_int().max(0);
+    let h = rect.h.to_int().max(0);
+    let track = ThemedColor::Token(ColorToken::SurfaceVariant).resolve_in(&theme, state);
+    let primary = ThemedColor::Token(ColorToken::Primary).resolve_in(&theme, state);
+    let surface = ThemedColor::Token(ColorToken::Surface).resolve_in(&theme, state);
+    macro_rules! fill_rect {
+        ($x:expr, $y:expr, $w:expr, $h:expr, $color:expr, $radius:expr) => {{
+            let (fw, fh) = ($w, $h);
+            if fw > 0 && fh > 0 {
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect {
+                        x: Fixed::from_int(x0 + $x),
+                        y: Fixed::from_int(y0 + $y),
+                        w: Fixed::from_int(fw),
+                        h: Fixed::from_int(fh),
+                    },
+                    transform: paint.transform(),
+                    quad: None,
+                    color: $color,
+                    radius: Fixed::from_int($radius),
+                    opa: 255,
+                });
+            }
+        }};
+    }
+    macro_rules! stamp {
+        ($x:expr, $y:expr, $bytes:expr, $scale:expr, $color:expr $(,)?) => {{
+            let mut sx = $x;
+            for &raw in $bytes.iter() {
+                let c = raw.to_ascii_uppercase();
+                let rows = glyph(c);
+                for (row, bits) in rows.iter().enumerate() {
+                    let mut col = 0i32;
+                    while col < 5 {
+                        if bits & (1u8 << (4 - col)) == 0 {
+                            col += 1;
+                            continue;
+                        }
+                        let run_start = col;
+                        while col < 5 && (bits & (1u8 << (4 - col))) != 0 {
+                            col += 1;
+                        }
+                        let run = col - run_start;
+                        fill_rect!(sx + run_start * $scale, $y + row as i32 * $scale, run * $scale, $scale, $color, 0);
+                    }
+                }
+                sx += 6 * $scale;
+            }
+        }};
+    }
+    let text_w = |bytes: &[u8], scale: i32| -> i32 {
+        if bytes.is_empty() { 0 } else { bytes.len() as i32 * 6 * scale - scale }
+    };
+    let frac = cell.v.to_int().clamp(0, 100);
+    fill_rect!(0, 0, w, h, track, 0);
+    fill_rect!(0, 0, w * frac / 100, h, primary, 0);
+    let mut v = NumBuf::new();
+    v.push_u32(cell.v.to_int().max(0) as u32);
+    v.push_byte(b'%');
+    let vb = v.as_bytes();
+    stamp!((w - text_w(vb, 2)) / 2, (h - 14) / 2, vb, 2, surface);
+}
+
+/// Binding-churn grid as its own compose root. Kept to four
+/// single-prop cells: this crate's fat-LTO codegen panics with
+/// "Undefined temporary symbol" once build_core's existing
+/// bindings gain more than ~4 additional `${}` bindings
+/// (verified by bisection: +4 builds, +6 panics, any shape).
+#[compose]
+pub(crate) fn build_bind(model: model!(CoreModel)) {
+    ui! {
+        Column (visible: ${ model.page() == PAGE_BIND }, left: 0, top: 26, width: 256, height: 200, gap: 4) {
+            Row (width: 256, height: 88, gap: 4) {
+                BindCell (v: ${ Fixed::from_int(i32::from(model.bind_anim())) }, width: 126, height: 88) on Tap { model.next_page(); }
+                BindCell (v: ${ Fixed::from_int(i32::from(model.bind_anim()) + 37) }, width: 126, height: 88) on Tap { model.next_page(); }
+            }
+            Row (width: 256, height: 88, gap: 4) {
+                BindCell (v: ${ Fixed::from_int(i32::from(model.bind_anim()) + 73) }, width: 126, height: 88) on Tap { model.next_page(); }
+                BindCell (v: ${ Fixed::from_int(i32::from(model.bind_anim()) + 149) }, width: 126, height: 88) on Tap { model.next_page(); }
             }
         }
     };

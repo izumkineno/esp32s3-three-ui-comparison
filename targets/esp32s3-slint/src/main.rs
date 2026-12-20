@@ -145,6 +145,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut phase_period_us: u64 = 0;
     let mut phase_period_n: u32 = 0;
     let mut last_frame_start_us: Option<u64> = None;
+    let mut presented_since_yield: u32 = 0;
     loop {
         let step_start_us = board::board_uptime_ns() / 1000;
         if sampler_spawn_failed && step_start_us >= last_spawn_warn_us + 1_000_000 {
@@ -298,10 +299,16 @@ async fn main(spawner: Spawner) -> ! {
             image_frame = next_image_frame(image_frame);
             ui.set_image_frame(image_frame);
         }
-        // High-refresh: yield only 1 ms (sampler/touch stay alive)
-        // instead of the normal 5 ms poll cap.
+        // High-refresh (mirui/ui1 transplant): yield every 16th
+        // loop iteration with a 1 us timer instead of 1 ms every
+        // iteration (~1 ms dead time per frame at 180 FPS).
+        // Sampler liveness verified by MON lines in capture.
         if ui.get_high_refresh() {
-            Timer::after_millis(1).await;
+            presented_since_yield += 1;
+            if presented_since_yield >= 16 {
+                presented_since_yield = 0;
+                Timer::after_micros(1).await;
+            }
         } else {
             Timer::after_millis(5).await;
         }

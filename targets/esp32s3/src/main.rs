@@ -76,7 +76,7 @@ async fn main(spawner: Spawner) -> ! {
     // `try_build` avoids the panic path in `build` (docs/mirui-guide.md):
     // on Err, log and halt — never panic, never silent spin.
     let mut app = match App::builder(board_parts.surface)
-        .with_config(AppConfig::mcu_standard())
+        .with_config(AppConfig::mcu_standard().with_motion_policy(MotionPolicy::Reduced))
         .with_fonts(wsesp32_app::font_manager())
         .try_build()
     {
@@ -89,8 +89,11 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
     app.add_plugin(board::BoardClockPlugin);
-    app.add_plugin(mirui::app::plugins::PerfReportPlugin::new(60).with_sink(perf_report_sink));
-    app.add_plugin(board::PhaseLogPlugin::default());
+    // Diagnostics off for clean FPS measurement (ui1 transplant
+    // round): these plugins log per 30-60 frames and hold trace
+    // buffers (~13 FPS measured). Uncomment to restore PHASE/PERF.
+    // app.add_plugin(mirui::app::plugins::PerfReportPlugin::new(60).with_sink(perf_report_sink));
+    // app.add_plugin(board::PhaseLogPlugin::default());
     app.with_default_systems();
 
     // Initial snapshot: captured heap/PSRAM totals; the sampler fills
@@ -108,6 +111,7 @@ async fn main(spawner: Spawner) -> ! {
         fps: 0,
     };
     let handle = wsesp32_app::install(&mut app, initial);
+    let bar_prog_entity = wsesp32_app::bar_progress_entity(&app.world);
 
     // Same-executor invariant (plan Option C): the handle is `!Send` and
     // the plain non-`Send` `Spawner` keeps sampler + UI on one executor,
@@ -133,6 +137,7 @@ async fn main(spawner: Spawner) -> ! {
     // keeps running on the stale initial snapshot, so re-warn at most
     // once per second from the main loop instead of a single boot line.
     let mut last_spawn_warn_us = board::board_uptime_ns() / 1000;
+    let mut presented_since_yield: u32 = 0;
 
     loop {
         let step_start_us = board::board_uptime_ns() / 1000;
@@ -148,11 +153,16 @@ async fn main(spawner: Spawner) -> ! {
             Ok(StepOutcome::Presented) => {
                 monitor::add_frame();
                 monitor::add_main_busy_us(step_us);
-                // Yield every presented frame in high-refresh mode:
-                // back-to-back Presented steps contain no await, which
-                // would starve the sampler task on this executor.
-                if anim_handle.high_refresh() {
-                    Timer::after_millis(1).await;
+                // Yield every 16th presented frame: removing the
+                // pacing entirely (ui1 transplant) starved the
+                // sampler task here (MON silent for a whole 16 s
+                // capture) because retained presented steps contain
+                // no await. Amortized cost ~0 vs 1 ms/frame before;
+                // liveness verified by MON lines in capture.
+                presented_since_yield += 1;
+                if presented_since_yield >= 16 {
+                    presented_since_yield = 0;
+                    Timer::after_micros(1).await;
                 }
             }
             Ok(StepOutcome::Idle) => {
@@ -185,9 +195,27 @@ async fn main(spawner: Spawner) -> ! {
                 anim_handle.set_image_frame(next);
             } else {
                 let now_us = board::board_uptime_ns() / 1000;
-                let pct = ((now_us / 16_000) % 100) as u8;
+                // Fractional permille (ui1 transplant): 0.16 ms
+                // quantization so the bar fill invalidates every
+                // step instead of every 16 ms (u8 pct ceiling
+                // ~62 presented/s). pct still drives ring/complex.
+                let permille = ((now_us % 1_600_000) * 10_000 / 1_600_000) as u16;
+                let pct = (permille / 100) as u8;
                 if pct != anim_handle.anim_pct() {
                     anim_handle.set_anim_pct(pct);
+                }
+                // Bar fill bypasses the binding effect chain: poke
+                // the paint-only BarProgress prop directly (same
+                // visual invalidation the binding commit would do).
+                let on_bar_page = !anim_handle.test_ring() && !anim_handle.test_complex();
+                if on_bar_page {
+                    if let Some(bar_prog) = bar_prog_entity {
+                        wsesp32_app::set_bar_anim(
+                            &mut app.world,
+                            bar_prog,
+                            Fixed::from_int(i32::from(permille)),
+                        );
+                    }
                 }
             }
         }

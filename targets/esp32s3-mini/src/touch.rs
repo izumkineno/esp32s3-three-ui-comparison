@@ -18,7 +18,7 @@ use esp_hal::{
     Blocking,
 };
 use mirui::{
-    surface::{InputEvent, PointerKind},
+    surface::{InputEvent, PointerButton, PointerKind},
     types::Fixed,
 };
 
@@ -131,6 +131,7 @@ pub fn map_touch_sample(touching: bool, was_touching: bool, x: i32, y: i32) -> O
         (false, true) => Some(InputEvent::PointerDown {
             kind: PointerKind::Touch,
             id: 0,
+            button: PointerButton::Primary,
             x,
             y,
         }),
@@ -143,6 +144,7 @@ pub fn map_touch_sample(touching: bool, was_touching: bool, x: i32, y: i32) -> O
         (true, false) => Some(InputEvent::PointerUp {
             kind: PointerKind::Touch,
             id: 0,
+            button: PointerButton::Primary,
             x,
             y,
         }),

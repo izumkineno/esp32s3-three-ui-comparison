@@ -1,7 +1,7 @@
 //! ESP32-S3 core-only single-view demo firmware: the SAME five demo
 //! pages as targets/esp32s3-mini (dashboard + bar/ring/complex/image)
 //! but rendered by ONE paint-only component with bitmap-font text
-//! (app-ui1 crate). Trimmed shell: no Perf/Phase plugins, no sampler
+//! (app-mirui-core crate). Trimmed shell: no Perf/Phase plugins, no sampler
 //! task — the main loop publishes the 1 s snapshot itself, advances
 //! anim_pct on animation pages and image_frame on the image page.
 //! Tap anywhere cycles pages (model.next_page via on Tap).
@@ -22,7 +22,7 @@ use embassy_time::Timer;
 use esp_hal::clock::CpuClock;
 use mirui::app::StepOutcome;
 use mirui::prelude::*;
-use wsesp32_app_ui1::{next_image_frame, CoreSnapshot, PAGE_BAR, PAGE_IMAGE};
+use wsesp32_app_mirui_core::{next_image_frame, CoreSnapshot, PAGE_BAR, PAGE_BIND, PAGE_IMAGE, PAGE_LAYOUT};
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
@@ -56,7 +56,7 @@ async fn main(_spawner: Spawner) -> ! {
 
     let mut app = match App::builder(board_parts.surface)
         .with_config(AppConfig::mcu_standard().with_motion_policy(MotionPolicy::Reduced))
-        .with_fonts(wsesp32_app_ui1::font_manager())
+        .with_fonts(wsesp32_app_mirui_core::font_manager())
         .try_build()
     {
         Ok(app) => app,
@@ -76,8 +76,8 @@ async fn main(_spawner: Spawner) -> ! {
         flash_total_kib: board::FLASH_TOTAL_BYTES / 1024,
         ..CoreSnapshot::default()
     };
-    let handle = wsesp32_app_ui1::install(&mut app, initial);
-    let bar_prog_entity = wsesp32_app_ui1::bar_prog_entity(&app.world);
+    let handle = wsesp32_app_mirui_core::install(&mut app, initial);
+    let bar_prog_entity = wsesp32_app_mirui_core::bar_prog_entity(&app.world);
     // Digit textures in a PSRAM (External) backing allocation:
     // rodata blits read through XIP flash (render 24 ms measured)
     // and a plain heap Vec lands in internal DRAM.
@@ -90,7 +90,7 @@ async fn main(_spawner: Spawner) -> ! {
     let digit_backing: &'static mut [u8] =
         unsafe { core::slice::from_raw_parts_mut(digit_ptr, 70_000) };
     app.world
-        .insert_resource(wsesp32_app_ui1::DigitCache::bake_into(digit_backing));
+        .insert_resource(wsesp32_app_mirui_core::DigitCache::bake_into(digit_backing));
 
     esp_println::println!(
         "[UI1] built heap_used={} KiB psram_used={} KiB",
@@ -128,6 +128,13 @@ async fn main(_spawner: Spawner) -> ! {
         if page == PAGE_IMAGE {
             let next = next_image_frame(handle.image_frame());
             handle.set_image_frame(next);
+        } else if page == PAGE_LAYOUT {
+            // Layout page: rotate the row width tables every 1.6 s so the
+            // Column/Row containers visibly reflow the cells.
+            let mode = ((now_us / 1_600_000) % 3) as u8;
+            if mode != handle.layout_mode() {
+                handle.set_layout_mode(mode);
+            }
         } else if page != 0 {
             // Fractional sawtooth (no 16 ms tick): permille of the
             // 1.6 s sweep quantized to 0.16 ms steps, so the bar
@@ -140,7 +147,7 @@ async fn main(_spawner: Spawner) -> ! {
             // invalidation directly, same as the binding commit.
             if page == PAGE_BAR {
                 if let Some(bar_prog) = bar_prog_entity {
-                    wsesp32_app_ui1::set_bar_anim(
+                    wsesp32_app_mirui_core::set_bar_anim(
                         &mut app.world,
                         bar_prog,
                         Fixed::from_int(i32::from(permille)),
@@ -150,6 +157,9 @@ async fn main(_spawner: Spawner) -> ! {
             let pct = (permille / 100) as u8;
             if pct != handle.anim_pct() {
                 handle.set_anim_pct(pct);
+                if page == PAGE_BIND {
+                    handle.set_bind_anim(u16::from(pct) * 7);
+                }
             }
         }
         // 1 s snapshot publish (replaces the demo's sampler task).

@@ -1,0 +1,10 @@
+[package]
+name = "wsesp32-app-egui"
+version = "0.1.0"
+edition = "2021"
+description = "ESP32-S3 embedded-gui system-resource-monitor demo (embedded-gui counterpart of app-eg/app-mirui-core)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+embedded-graphics = "0.8"
+embedded-gui = { version = "0.2", default-features = false, features = ["libm", "rich-widgets", "embedded-graphics"] }

@@ -16,6 +16,7 @@ pub use model::{
     next_image_frame, MonitorSnapshot, SystemMonitorModel, SystemMonitorModelHandle,
     IMAGE_FRAME_COUNT,
 };
+pub use ui::{bar_progress_entity, set_bar_anim};
 
 use mirui::core::cache::MaxSize;
 use mirui::core::resource::ResourceManager;
@@ -50,6 +51,7 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     app.with_widget(crate::ui::spark_art_render::view());
     app.with_widget(crate::ui::tile_art_render::view());
     app.with_widget(crate::ui::frame_art_render::view());
+    app.with_widget(crate::ui::bar_progress_render::view());
     let root = app.spawn_root().id();
     app.compose(root, ui::build_dashboard(handle.clone()));
     handle

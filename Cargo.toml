@@ -1,5 +1,5 @@
 [workspace]
-members = ["app", "app-eg", "app-slint", "app-ui1", "targets/desktop", "targets/esp32s3", "targets/esp32s3-eg", "targets/esp32s3-slint", "targets/esp32s3-mini", "targets/esp32s3-ui1"]
+members = ["app", "app-eg", "app-egui", "app-slint", "app-mirui-core", "targets/desktop", "targets/esp32s3", "targets/esp32s3-eg", "targets/esp32s3-egui", "targets/esp32s3-slint", "targets/esp32s3-mini", "targets/esp32s3-mirui-core"]
 resolver = "2"
 
 [workspace.dependencies]
@@ -18,6 +18,6 @@ strip            = "debuginfo"
 debug-assertions = false
 incremental      = false
 lto              = "fat"
-opt-level        = "z"
+opt-level        = "s"
 overflow-checks  = false
 panic            = "abort"

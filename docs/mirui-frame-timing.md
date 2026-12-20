@@ -52,3 +52,11 @@ flowchart LR
 - 最大单项为 render（3.39 ms）与 layout（2.79 ms），均为 mirui presented-op 框架固定成本，应用层无开关。
 - render 成本在 `draw_prepared_region` 的树遍历/覆盖计算/`view.paint` 分发，不在像素光栅化（填充走对齐 memcpy 快路径）。
 - 应用层唯一可动的剩余项是 flush（GDMA 异步推送可再省 ~1ms），当前未实施。
+
+## 2026-12-20：不可见子树绑定税（app-mirui-core）
+
+- 症状：新增 BIND 页子树（`build_bind`，4 个 BindCell 绑定订阅 `anim_pct`）后，bar 页帧延迟 5.7 ms → 6.2 ms；diag 口径 wall 6.31 → 6.85 ms，其中 input 段 +0.39 ms、render +0.08 ms，其余阶段不变。
+- 机制：`visible=false` 不退订绑定。anim 每 16 ms 变更使该子树绑定每 tick 求值并冲刷通知，该成本记在 `FramePhase::Input` 内的 `flush_event_notifications`（runner `update_tick_inner`）；`frame.input` span 不覆盖此段（两版 span 均值均为 ~101 µs，不要据此排除 input）。
+- 二分验证：仅摘掉 build_bind compose → wall 6.32 ms 全量恢复；绑定值按可见性门控为恒 0 → 6.83 ms 无效，税在绑定求值/通知冲刷机制本身，而非 prop 变更副作用。
+- 修复：绑定只订阅派生信号 `bind_anim`——model 新增字段，主循环仅在 `PAGE_BIND` 页时更新（`app-mirui-core/src/model.rs`、`app-mirui-core/src/ui.rs`、`targets/esp32s3-mirui-core/src/main.rs`）。修复后 bar input ~0.36 ms、wall ~6.3 ms、fps 134；BIND 页本身 37.3 ms 不变。
+- 通则：隐藏子树只许订阅"在它可见时才变化"的信号，或走 poke 直写（bar 的 `set_bar_anim` 模式）。日志：`.omc/logs/bar-now-6pages.log`、`bar-nobind.log`、`bar-gated.log`、`bar-derived3.log`、`bind-derived.log`。

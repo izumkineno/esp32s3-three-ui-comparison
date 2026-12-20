@@ -16,8 +16,8 @@ pub use ui::DigitCache;
 pub use ui::{bar_prog_entity, set_bar_anim};
 
 pub use model::{
-    next_image_frame, CoreModelHandle, CoreSnapshot, PAGE_BAR, PAGE_COMPLEX, PAGE_COUNT,
-    PAGE_DASHBOARD, PAGE_IMAGE, PAGE_RING,
+    next_image_frame, CoreModelHandle, CoreSnapshot, PAGE_BAR, PAGE_BIND, PAGE_COMPLEX,
+    PAGE_DASHBOARD, PAGE_IMAGE, PAGE_LAYOUT, PAGE_RING,
 };
 
 use mirui::core::cache::MaxSize;
@@ -46,7 +46,10 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::bar_prog_render::view());
     app.with_widget(ui::bar_top_render::view());
     app.with_widget(ui::bar_bottom_render::view());
+    app.with_widget(ui::layout_cell_render::view());
+    app.with_widget(ui::bind_cell_render::view());
     let root = app.spawn_root().id();
     app.compose(root, ui::build_core(handle.clone()));
+    app.compose(root, ui::build_bind(handle.clone()));
     handle
 }

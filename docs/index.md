@@ -15,6 +15,7 @@
 | [three-ui-complex-benchmark.md](three-ui-complex-benchmark.md) | 三套 UI 框架复杂画面上限对比：统一复杂测试页（整页动画）实测排序反转、框架成本缩放、flush 硬地板、mirui 工具链 ICE 与选型速查 | 决定复杂界面用哪个框架、评估全屏动画帧率上限时 |
 | [three-ui-image-benchmark.md](three-ui-image-benchmark.md) | 三套 UI 框架图片帧循环测试页（IMAGE TEST）实测：6×225×225 帧 + `1/6..6/6` 帧号角标默认开机循环、各框架最快图像路径（PSRAM 缓存/静态纹理/直写 framebuffer）、FPS/内存/flush 对比与优化前后 | 测试图片渲染能力、比较三套 UI 图像路径或规划 DMA 写屏时 |
 | [three-ui-framework-comparison-report.md](three-ui-framework-comparison-report.md) | 三套 UI 框架综合对比与选型报告：汇总条形/复杂/图片页实测，比较性能、内存、体积、开发体验、工具链风险，给出场景选型与优化优先级 | 做 UI 框架选型、架构评审、向他人解释三套框架优劣时 |
+| [ui1-benchmark.md](ui1-benchmark.md) | ui1 core-only mirui 四页（bar/ring/complex/image）复测基准：diag 口径 FPS/阶段/热点 span、clean 锚点、eg 对照基线与初步差距 | 做 ui1 vs eg 对比、查 core-only 各页瓶颈时 |
 
 ## 推荐阅读顺序
 

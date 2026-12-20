@@ -19,13 +19,21 @@ pub struct CoreSnapshot {
 }
 
 /// Page indices for the single-view state machine: tap cycles
-/// dashboard -> bar -> ring -> complex -> image -> dashboard.
+/// dashboard -> bar -> ring -> complex -> image -> layout ->
+/// dashboard.
 pub const PAGE_DASHBOARD: u8 = 0;
 pub const PAGE_BAR: u8 = 1;
 pub const PAGE_RING: u8 = 2;
 pub const PAGE_COMPLEX: u8 = 3;
 pub const PAGE_IMAGE: u8 = 4;
-pub const PAGE_COUNT: u8 = 5;
+pub const PAGE_LAYOUT: u8 = 5;
+pub const PAGE_LIST: u8 = 6;
+pub const PAGE_TEXT: u8 = 7;
+pub const PAGE_BIND: u8 = 8;
+pub const PAGE_DRAG: u8 = 9;
+pub const PAGE_TRANSFORM: u8 = 10;
+pub const PAGE_FULL: u8 = 11;
+pub const PAGE_COUNT: u8 = 12;
 
 /// Number of frames in the frame-loop image test asset.
 pub const IMAGE_FRAME_COUNT: u8 = 6;
@@ -44,7 +52,11 @@ pub struct CoreModel {
     #[observe]
     pub anim_permille: u16,
     #[observe]
+    pub bind_anim: u16,
+    #[observe]
     pub image_frame: u8,
+    #[observe]
+    pub layout_mode: u8,
     #[observe]
     pub core0_pct: u8,
     #[observe]
@@ -77,7 +89,9 @@ impl CoreModel {
             page: PAGE_DASHBOARD,
             anim_pct: 0,
             anim_permille: 0,
+            bind_anim: 0,
             image_frame: 0,
+            layout_mode: 0,
             core0_pct: s.core0_pct,
             core1_pct: s.core1_pct,
             heap_used_kib: s.heap_used_kib,
@@ -122,7 +136,14 @@ impl CoreModel {
         self.anim_permille = v;
     }
 
+    pub fn set_bind_anim(&mut self, v: u16) {
+        self.bind_anim = v;
+    }
+
     pub fn set_image_frame(&mut self, frame: u8) {
         self.image_frame = frame;
+    }
+    pub fn set_layout_mode(&mut self, mode: u8) {
+        self.layout_mode = mode % 3;
     }
 }
