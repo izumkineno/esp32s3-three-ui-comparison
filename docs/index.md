@@ -11,6 +11,12 @@
 | [mirui-guide.md](mirui-guide.md) | mirui UI 库调研：workspace 结构与 crate 地图、依赖配方、`#[compose]`/`ui!` 用法、状态/事件/主题/控件/字体、ESP32-S3 移植适配与注意事项清单 | 决定技术栈、写第一个界面、往板上移植 UI 时 |
 | [fps-optimization-mirui-slint.md](fps-optimization-mirui-slint.md) | 帧率优化记录：条形基准下 mirui（paint-only 条带、TP_INT 门控、脏矩形增量推送）与 Slint（`[SPHASE]` 分阶段分布）的过程、实测结果与未实施候选 | 复盘帧率结论、重启环形或 DMA/Slint 免布局改造时 |
 | [mirui-frame-timing.md](mirui-frame-timing.md) | mirui 单帧耗时图与 mirui-core BAR 实测：遍历计数、指标刷新、Flash 运行时频率与 IRAM 代码位置对照 | 区分稳态帧与周期性卡顿、评估取指开销和片内空间代价时 |
+| [mirui-heap-research.md](mirui-heap-research.md) | mirui 运行时 HEAP 占用调研：整树四页全常驻（约 100 实体）下 99/100 KiB 稳态内部堆的成分探针与产品页裁剪方向 | 排查 retained app 堆用量、或规划产品固件裁页降堆时 |
+| [eg-iram-tiers.md](eg-iram-tiers.md) | eg（embedded-graphics）栈 IRAM 分档实测：mirui-iram 同法移植的落点、分档内容、段大小与板上 A/B（稳态无收益的结论与原因） | 在 eg 栈重试代码放置优化、或评估取指开销是否值得搬 IRAM 时 |
+| [slint-iram-tiers.md](slint-iram-tiers.md) | Slint 栈 IRAM 分档实测：mirui-iram 同法移植的落点、分档、段大小与板上 A/B（周期腰斩 3.483→1.83 ms、`internal` 取指瓶颈） | 在 Slint 栈评估代码放置优化、或对比三栈取指成本结构时 |
+| [mirui-app-iram-tiers.md](mirui-app-iram-tiers.md) | mirui-app（retained 大树）执行 core 优化方案的尝试清单与 IRAM 分档实测：diag 壁钟 10.07→4.17 ms、与 mirui-core 对比、绑定税/DMA 未移植项 | 在 retained app 上续做优化、或对比大小树取指成本时 |
+| [mirui-core-perpage-optimization.md](mirui-core-perpage-optimization.md) | mirui-core 四页逐页优化实测：BAR 尾巴守卫、RING 象限拆分（28.8→18.7 ms）、COMPLEX 方角 tiles、IMAGE 紧致 blit 与前后对照 | 在 mirui-core 上续做逐页优化、或对比各页重绘粒度收益时 |
+| [core-vs-app-four-page-benchmark.md](core-vs-app-four-page-benchmark.md) | mirui-core vs mirui-app 四测试页同板对比：BAR/RING/COMPLEX/IMAGE 在 plain/fast（及 core 逐页优化后）的周期、分段与形态归因 | 选栈或选页面实现形态、或续压某一页性能时 |
 | [three-ui-bar-benchmark.md](three-ui-bar-benchmark.md) | 三套 UI 框架（mirui / Slint / embedded-graphics）条形进度条 FPS 测试对比：整体 FPS/CPU/内存/体积与内部阶段/渲染/输入参数 | 横向比较三套 UI、查内部渲染/输入/推送参数或规划 embedded-graphics 优化时 |
 | [three-ui-complex-benchmark.md](three-ui-complex-benchmark.md) | 三套 UI 框架复杂画面上限对比：统一复杂测试页（整页动画）实测排序反转、框架成本缩放、flush 硬地板、mirui 工具链 ICE 与选型速查 | 决定复杂界面用哪个框架、评估全屏动画帧率上限时 |
 | [three-ui-image-benchmark.md](three-ui-image-benchmark.md) | 三套 UI 框架图片帧循环测试页（IMAGE TEST）实测：6×225×225 帧 + `1/6..6/6` 帧号角标默认开机循环、各框架最快图像路径（PSRAM 缓存/静态纹理/直写 framebuffer）、FPS/内存/flush 对比与优化前后 | 测试图片渲染能力、比较三套 UI 图像路径或规划 DMA 写屏时 |

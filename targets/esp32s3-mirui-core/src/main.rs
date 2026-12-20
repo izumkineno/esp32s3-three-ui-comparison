@@ -22,7 +22,7 @@ use embassy_time::Timer;
 use esp_hal::clock::CpuClock;
 use mirui::app::StepOutcome;
 use mirui::prelude::*;
-use wsesp32_app_mirui_core::{next_image_frame, CoreSnapshot, PAGE_BAR, PAGE_BIND, PAGE_IMAGE, PAGE_LAYOUT};
+use wsesp32_app_mirui_core::{next_image_frame, CoreSnapshot, PAGE_BAR, PAGE_BIND, PAGE_IMAGE, PAGE_LAYOUT, PAGE_RING};
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
@@ -109,6 +109,7 @@ async fn main(_spawner: Spawner) -> ! {
     };
     let handle = wsesp32_app_mirui_core::install(&mut app, initial);
     let bar_prog_entity = wsesp32_app_mirui_core::bar_prog_entity(&app.world);
+    let ring_quad_entities = wsesp32_app_mirui_core::ring_quad_entities(&app.world);
     // Digit textures in a PSRAM (External) backing allocation:
     // rodata blits read through XIP flash (render 24 ms measured)
     // and a plain heap Vec lands in internal DRAM.
@@ -139,6 +140,20 @@ async fn main(_spawner: Spawner) -> ! {
     // boot-bar: same single dashboard -> BAR advance, no request_timings.
     #[cfg(any(feature = "walk-probe", feature = "boot-bar"))]
     handle.next_page();
+    // boot-ring/complex/image: advance dashboard -> ... -> target page
+    // (mutually exclusive with boot-bar; use one boot-* feature per build).
+    #[cfg(feature = "boot-ring")]
+    for _ in 0..2 {
+        handle.next_page();
+    }
+    #[cfg(feature = "boot-complex")]
+    for _ in 0..3 {
+        handle.next_page();
+    }
+    #[cfg(feature = "boot-image")]
+    for _ in 0..4 {
+        handle.next_page();
+    }
     #[cfg(feature = "walk-probe")]
     let mut walk_agg = WalkProbeAgg::default();
     #[cfg(feature = "walk-probe")]
@@ -154,6 +169,8 @@ async fn main(_spawner: Spawner) -> ! {
     let mut window_presented: u64 = 0;
     let mut window_busy_us: u64 = 0;
     let mut last_snap_us = board::board_uptime_ns() / 1000;
+    let mut ring_poked_pct: u8 = 0;
+    let mut ring_poked_valid = false;
     loop {
         let step_start_us = board::board_uptime_ns() / 1000;
         let result = app.try_step();
@@ -268,6 +285,9 @@ async fn main(_spawner: Spawner) -> ! {
         // Animation drivers: frame advance on the image page,
         // sawtooth anim on bar/ring/complex, static on dashboard.
         let page = handle.page();
+        if page != PAGE_RING {
+            ring_poked_valid = false;
+        }
         if page == PAGE_IMAGE {
             let next = next_image_frame(handle.image_frame());
             handle.set_image_frame(next);
@@ -295,6 +315,30 @@ async fn main(_spawner: Spawner) -> ! {
                         bar_prog,
                         Fixed::from_int(i32::from(permille)),
                     );
+                }
+            }
+            if page == PAGE_RING {
+                let rpct = (permille / 100) as u8;
+                if !ring_poked_valid || ring_poked_pct != rpct {
+                    let cur = wsesp32_app_mirui_core::ring_active_quadrants(rpct);
+                    let prev = if ring_poked_valid {
+                        wsesp32_app_mirui_core::ring_active_quadrants(ring_poked_pct)
+                    } else {
+                        [true; 4]
+                    };
+                    for (i, ent) in ring_quad_entities.iter().enumerate() {
+                        if prev[i] || cur[i] {
+                            if let Some(ent) = ent {
+                                wsesp32_app_mirui_core::set_ring_anim(
+                                    &mut app.world,
+                                    *ent,
+                                    Fixed::from_int(i32::from(rpct)),
+                                );
+                            }
+                        }
+                    }
+                    ring_poked_pct = rpct;
+                    ring_poked_valid = true;
                 }
             }
             let pct = (permille / 100) as u8;

@@ -13,7 +13,7 @@ extern crate alloc;
 pub mod model;
 pub mod ui;
 pub use ui::DigitCache;
-pub use ui::{bar_prog_entity, set_bar_anim};
+pub use ui::{bar_prog_entity, ring_active_quadrants, ring_quad_entities, set_bar_anim, set_ring_anim};
 
 pub use model::{
     next_image_frame, CoreModelHandle, CoreSnapshot, PAGE_BAR, PAGE_BIND, PAGE_COMPLEX,
@@ -46,10 +46,15 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::bar_prog_render::view());
     app.with_widget(ui::bar_top_render::view());
     app.with_widget(ui::bar_bottom_render::view());
+    app.with_widget(ui::ring_quad_render::view());
+    app.with_widget(ui::ring_center_render::view());
+    app.with_widget(ui::image_blit_render::view());
+    app.with_widget(ui::image_badge_render::view());
     app.with_widget(ui::layout_cell_render::view());
     app.with_widget(ui::bind_cell_render::view());
     let root = app.spawn_root().id();
     app.compose(root, ui::build_core(handle.clone()));
+    app.compose(root, ui::build_pages_extra(handle.clone()));
     app.compose(root, ui::build_bind(handle.clone()));
     handle
 }

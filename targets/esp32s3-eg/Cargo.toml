@@ -20,3 +20,10 @@ wsesp32-app-eg = { path = "../../app-eg" }
 
 [features]
 diag = ["wsesp32-app-eg/diag"]
+# Cumulative IRAM budgets: 24 KiB (base), 64 KiB (frame), 104 KiB (fast).
+# Mirrors targets/esp32s3-mirui-core mirui-iram* tiers; placement lives in
+# build.rs (rwtext hook), default off = everything stays in Flash.
+eg-iram = []
+eg-iram-frame = ["eg-iram"]
+eg-iram-fast = ["eg-iram-frame"]
+boot-bar = []

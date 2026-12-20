@@ -1,5 +1,7 @@
 # mirui 单帧耗时构成（条形基准）
 
+> `mirui-core` 的最新数据和构建命令见 [BAR 分档实测](#bar-分档实测)；四页逐页重绘优化见 [mirui-core-perpage-optimization.md](mirui-core-perpage-optimization.md)；与 retained app 的四页同板对比见 [core-vs-app-four-page-benchmark.md](core-vs-app-four-page-benchmark.md)。下图是早期完整应用的阶段计时，不是当前 core 固件的周期。
+
 > 适用范围：`targets/esp32s3`（mirui 版）条形测试页 release 稳态的 `FrameTimings` 阶段拆分与深挖子项。
 > 事实出处：[fps-optimization-mirui-slint.md](fps-optimization-mirui-slint.md)，测试于 2026-12-19（板上实测，已验证）。环形测试页搁置，不在本图范围内。
 
@@ -224,10 +226,58 @@ DIO80、PSRAM 80 MHz。按 `f1 → i1 → f2 → i2 → f3 → i3` 交替启动�
 **隔离固件验收**（不参与计时）：
 
 - 5 次注入触摸样本经应用事件路径依次切页 `0→1→2→3→4→5`。BAR、RING、COMPLEX、IMAGE 各取两帧，8 对 360×360 RGB565 画面在开关前后逐像素一致，且与成功刷写后的影子帧一致。两次采样间各页分别改变 1792、4106、15988、43303 个像素。IMAGE 的第 0、1 帧做全帧比对，随后第 2–5 帧及回到第 0 帧的哈希两组一致。
-- 截图中的 123 FPS 是固定输入，不是测量值。该输入下 COMPLEX 页头文字在两组中均有重叠。没有测试真人触摸或面板实物显示，也没有测量其余页面的性能。
+- 截图中的 123 FPS 是固定输入，不是测量值。该输入下 COMPLEX 页头文字在两组中均有重叠。没有测试真人触摸或面板实物显示；其余页面的性能见下文逐页实测。
 - HAL 初始化后填充栈标记，跨页 0–5 观测到的累计栈高水位均为 20428 B；扣除保护区后，最小剩余空间由 249316 B 降至 228900 B，保护字完整。两组在第 5 页的内部堆用量均为 85872/102400 B，这是采样值而非峰值。
 
 **决策**：保留 `mirui-iram`，默认关闭。三次开启后的 BAR 平均速率均超过 200 FPS，不代表每帧都能在 5 ms 内完成。下一步优先缩小每秒刷新指标时的重绘范围。实验结束后已刷回原 dashboard（SHA-256 前缀 `759a4666fe7e1148`），串口显示 `steps=1…8`，内部堆为 82 KiB。
 
 - 本机记录：`.omc/logs/bar-release-` 前缀下的 `gate.log`、`stats.json`、`lab.json`、`pixels-report.txt`、`restore.json` 及 `{f1,i1,f2,i2,f3,i3,vf,vi,normal}.log`。
 - 模型分工：`default` 子代理（`opencode/muse-ember-1.1:max`）负责实现、实板测量、像素与独立复算、本文档；主控 GPT-6.3 Astra 负责计划、编译、证据整合与保留决策。
+
+#### 逐页 IRAM 增益（2026-12-20）
+
+同一固件只开关 `mirui-iram`，测其余三页的实际增益。方法：隔离检出里用编译期环境变量 `BOOT_PAGE` 的一次性改动让固件开机直达指定页（不进入生产源码，测后检出已删除），DIO80、PSRAM 80 MHz，每变体单次 9 秒启动、8 条 `[UI1] steps=` 报告取首条之后 7 个区间，口径同上节（含 1 Hz 刷新与调度）。BAR 页同法复测为 168.47→208.87 FPS，与上节三启合并值 168.30→205.72 接近，说明单次启动的离散很小。
+
+| 页面 | Flash 速率 · 周期 | IRAM 速率 · 周期 | 周期缩短 | 速率提升 |
+| --- | ---: | ---: | ---: | ---: |
+| BAR | 168.47 FPS · 5.936 ms | 208.87 FPS · 4.788 ms | 1.148 ms（19.3%） | +24.0% |
+| RING | 30.41 FPS · 32.880 ms | 31.42 FPS · 31.830 ms | 1.050 ms（3.2%） | +3.3% |
+| COMPLEX | 25.78 FPS · 38.791 ms | 26.47 FPS · 37.783 ms | 1.008 ms（2.6%） | +2.7% |
+| IMAGE | 28.71 FPS · 34.828 ms | 29.53 FPS · 33.867 ms | 0.961 ms（2.8%） | +2.8% |
+
+每页绝对缩短都在 0.96–1.15 ms：省掉的是同一条 collect/render 路径的 Flash 取指开销，与页面无关；相对增益只在帧本身便宜的 BAR 页占大头。RING、COMPLEX、IMAGE 每帧 33–39 ms，主要耗在整片重绘与刷屏，IRAM 只占约 3%。四页内部堆在开关前后相同（81/83/82/82 KiB）。
+
+结论：IRAM 对重绘重的页面不是主要杠杆，下一步应做重绘范围（ring 象限分区、complex/image 分块）和刷屏传输，而不是继续抠取指。逐页测量后板上已刷回 BAR 的 `boot-bar,mirui-iram` 版（SHA-256 前缀 `f247f1b35557`），串口 206–207 FPS、内部堆 81 KiB。
+
+- 本机记录：`.omc/logs/perpage-{p1f,p1i,p2f,p2i,p3f,p3i,p4f,p4i}.log`、`perpage-results.json`、`perpage-restore-bar205.log`。
+- 模型分工：本节的逐页构建、烧录、采样与复算由主控直接执行；上节 BAR release 的分工见该节。
+
+### BAR 分档实测
+
+2026-12-20，ESP32-S3，DIO80、PSRAM 80 MHz。**如果只要求平均周期低于 3.4 ms，选 `mirui-iram-frame`；要最快则选 `mirui-iram-fast`。** 在 `targets/esp32s3-mirui-core` 目录用 PowerShell 执行 `cargo build --release --locked --features boot-bar,mirui-iram-fast`。把末项换成 `mirui-iram-frame` 即可用紧凑档；去掉 `boot-bar,` 则从 dashboard 启动。默认不开 IRAM 优化。
+
+正式固件按紧凑 → 高速 → 紧凑 → 高速各采两次独立启动，每次取 9 条 `[UI1] steps=` 的后 8 个区间。平均周期 = 主机串口时间差之和 / `Presented` 增量之和，包含 1 Hz 指标更新和调度。原档沿用上文三次启动的记录。以下 IRAM 含字面量池和对齐，栈为链接预留区，不是实测用量。
+
+| 配置 | 呈现数 / 总时间 | 平均周期 | Presented FPS | 比原档缩短 | 热区 IRAM | 栈预留 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `mirui-iram` | 4329 / 21.043 s | 4.861 ms | 205.72 | — | 19.94 KiB | 243.77 KiB |
+| `mirui-iram-frame` | 5630 / 16.019 s | 2.845 ms | 351.46 | 41.47% | 58.92 KiB | 204.79 KiB |
+| `mirui-iram-fast` | 12128 / 16.010 s | 1.320 ms | 757.53 | 72.84% | 97.37 KiB | 166.34 KiB |
+
+**为什么会快。** 按 [mirui 移植指南的 IRAM 建议](https://github.com/W-Mai/mirui/blob/0d87894e0/docs/zh/porting.md?plain=1#L906-L921)，在板级链接时将常用代码和字面量池一起移出 Flash，减少小指令缓存反复取指的等待。原档已覆盖部分绘制与脏区计算；紧凑档补上帧调度、ECS 查询、矩形填充和绘制准备，高速档再覆盖脏区处理、绑定、刷屏、SPI 等热点。没有改组件树、动画、触摸或刷屏算法，也不需要改 `mirui` 库。
+
+在原档布局的采样固件上，每 103 µs 采一次程序计数器，16384 次中 14992 次落在 Flash 代码。两档新增的代码分别覆盖其中 4747 次（31.66%）与 9329 次（62.23%）。这是选函数的依据，不是缓存未命中率或提速比例。两档分别比原档多用 38.98、77.44 KiB 共享 SRAM；BAR 内部堆仍为 81 KiB，PSRAM 仍为 1168 KiB。热区上限为 64、104 KiB，栈至少预留 96 KiB。升级编译器或 `mirui` 后应复查链接映射和实测栈水位，符号名和大小都可能变化。
+
+**软件呈现不等于写屏。** BAR 用 1.6 s 扫过 256 像素，填充宽度取整，约每 6.25 ms 才变化一列。另用两个带计数的高速档固件做对照，均含 9 次指标刷新，不计入上表：
+
+| 写屏策略 | 呈现数 / 总时间 | 平均周期 | 有像素写入的帧 | 普通帧 `try_step` 均值 | 指标更新后首帧 `try_step` 均值 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 原有差分写屏 | 6893 / 9.004 s | 1.306 ms | 1418（157.49 次/s） | 1.188 ms | 25.240 ms |
+| 保留差分扫描，但每次写完整脏矩形 | 5183 / 9.008 s | 1.738 ms | 5183（575.38 次/s） | 1.585 ms | 35.163 ms |
+
+强制写屏组共发送 38147072 字节像素数据，**5183 帧每帧都至少写了 256 × 14 × 2 = 7168 字节**，仍低于 3.4 ms 目标。作参照，eg 旧日志去掉首窗后，34 个仅写条带的窗口平均 3.364 ms，计入刷新共 42 窗平均 3.418 ms；eg 是设备端帧起点间隔，不是主机时间戳，两套驱动也不同。不能据此推算面板刷新率、触摸到显示的延迟或框架的通用倍速。差分组 9 次指标更新后首帧最长 29.562 ms，下一步应缩小数字重绘范围。
+
+**验证**：默认、原档、紧凑、高速四种 release 均构建通过，后两档链接分别命中 177、326 个目标符号。隔离验证固件各注入 5 次切页，BAR、RING、COMPLEX、IMAGE 各 2 帧与原档 RGB565 逐像素一致。两档栈高水位均为 20428 B，扣除保护区后最少剩余 186932、148172 B。未做真人触摸或光学测量，其他页面只验画面，不外推 BAR 提速。
+
+- 本机汇总：`.omc/logs/barhot-summary.json`、`.omc/logs/barhot-pc-summary.log`。同目录 `barhot-` 前缀的 `shipframe{,2}.log`、`shipfast{,2}.log`、`tailfast.log`、`fullwrite.log`、`lab{frame,fast}.log` 与 `*-gate.log` 为原始记录；eg 对照为 `egwalk-plain.log`。最终板上为 `boot-bar,mirui-iram-fast` 正式固件（ELF SHA-256 前缀 `3f8cb383e9fdcf48`）。
+- 模型分工：GPT-6.3 Astra 负责实验设计、热点选择、档位集成和验收；`default` 子代理（`opencode/muse-ember-1.1:max`）负责采样、构建、烧录、链接与画面检查、独立复算。

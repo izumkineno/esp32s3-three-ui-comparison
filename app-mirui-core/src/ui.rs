@@ -272,7 +272,6 @@ struct CoreDemo {
 #[view(component = CoreDemo, name = "CoreDemo", priority = 60)]
 pub(crate) fn core_demo_render(
     demo: component!(),
-    frames: res!(FrameCache),
     theme: res!(mirui::ui::Theme),
     paint: paint!(),
 ) {
@@ -446,95 +445,10 @@ pub(crate) fn core_demo_render(
             // siblings under Column/Row); CoreDemo emits nothing.
         }
         PAGE_RING => {
-            macro_rules! ring_area {
-                ($start_deg:expr, $ox:expr, $oy:expr) => {{
-                    let start_deg = $start_deg;
-                    let rrect = Rect {
-                        x: Fixed::from_int(x0 + 13 + $ox),
-                        y: Fixed::from_int(y0 + $oy),
-                        w: Fixed::from_int(115),
-                        h: Fixed::from_int(115),
-                    };
-                    let outer = Fixed::from_int(106);
-                    let inner = Fixed::from_int(94);
-                    let (cx, cy) = if start_deg < 1 {
-                        (rrect.x, rrect.y + rrect.h)
-                    } else if start_deg < 91 {
-                        (rrect.x, rrect.y)
-                    } else if start_deg < 181 {
-                        (rrect.x + rrect.w, rrect.y)
-                    } else {
-                        (rrect.x + rrect.w, rrect.y + rrect.h)
-                    };
-                    let pt = |r: Fixed, deg: Fixed| Point {
-                        x: cx + r * Fixed::cos_deg(deg - Fixed::from_int(90)),
-                        y: cy + r * Fixed::sin_deg(deg - Fixed::from_int(90)),
-                    };
-                    let sector = |a0: Fixed, a1: Fixed| -> Path {
-                        let span = a1 - a0;
-                        let steps = (span / Fixed::from_f32(7.5)).to_int().max(1);
-                        let mut path = Path::new();
-                        for i in 0..=steps {
-                            let a = a0 + span * Fixed::from_int(i) / Fixed::from_int(steps);
-                            if i == 0 {
-                                path.move_to(pt(outer, a));
-                            } else {
-                                path.line_to(pt(outer, a));
-                            }
-                        }
-                        for i in (0..=steps).rev() {
-                            let a = a0 + span * Fixed::from_int(i) / Fixed::from_int(steps);
-                            path.line_to(pt(inner, a));
-                        }
-                        path.close();
-                        path
-                    };
-                    let sd = Fixed::from_int(start_deg);
-                    let track_path = sector(sd, sd + Fixed::from_int(90));
-                    paint.draw(&DrawCommand::FillPath {
-                        path: &track_path,
-                        transform: paint.transform(),
-                        paint: &Paint::Color(track.into()),
-                        opa: 255,
-                        fill_rule: FillRule::EvenOdd,
-                    });
-                    let (from, to) = quadrant_overlap(pct as u8, start_deg);
-                    if to > from {
-                        let a0 = sd + from * Fixed::from_int(90);
-                        let a1 = sd + to * Fixed::from_int(90);
-                        let seg_path = sector(a0, a1);
-                        paint.draw(&DrawCommand::FillPath {
-                            path: &seg_path,
-                            transform: paint.transform(),
-                            paint: &Paint::Color(fill.into()),
-                            opa: 255,
-                            fill_rule: FillRule::EvenOdd,
-                        });
-                    }
-                }};
-            }
-            ring_area!(270, 0, 0);
-            ring_area!(0, 115, 0);
-            ring_area!(180, 0, 115);
-            ring_area!(90, 115, 115);
-            // Center overlay: FPS label, big number, ms/frame.
-            stamp!((256 - text_w(b"FPS", 2)) / 2, 84, b"FPS", 2, subtext);
-            let mut v = NumBuf::new();
-            v.push_u32(fps_v as u32);
-            let vb = v.as_bytes();
-            stamp!((256 - text_w(vb, 6)) / 2, 102, vb, 6, text_c);
-            let mut ms = NumBuf::new();
-            if fps_v > 0 {
-                let t = 10000 / fps_v;
-                ms.push_u32((t / 10) as u32);
-                ms.push_byte(b'.');
-                ms.push_u32((t % 10) as u32);
-                ms.push_str(" MS / FRAME");
-            } else {
-                ms.push_str("-- MS / FRAME");
-            }
-            let mb = ms.as_bytes();
-            stamp!((256 - text_w(mb, 1)) / 2, 152, mb, 1, subtext);
+            // Ring page is drawn by the quadrant siblings
+            // RingQuad/RingCenter (see build_core); CoreDemo
+            // emits nothing here so its paint never replays
+            // beneath the dynamic quadrants.
         }
         PAGE_COMPLEX => {
             stamp!(0, 4, b"COMPLEX TEST", 2, subtext);
@@ -570,43 +484,14 @@ pub(crate) fn core_demo_render(
             for idx in 0..16usize {
                 let color =
                     ThemedColor::Token(tile_color(idx, pct as u8)).resolve_in(&theme, state);
-                fill_rect!(2 + (idx % 8) as i32 * 32, 178 + (idx / 8) as i32 * 24, 28, 20, color, 4);
+                fill_rect!(2 + (idx % 8) as i32 * 32, 178 + (idx / 8) as i32 * 24, 28, 20, color, 0);
             }
         }
         PAGE_IMAGE => {
-            let frame = demo.frame_index.to_int().clamp(0, (FRAME_COUNT - 1) as i32) as usize;
-            let img_x = x0 + (256 - 225) / 2;
-            let img_y = y0 + 2;
-            let start = frame * FRAME_BYTES;
-            let bytes = &frames.bytes[start..start + FRAME_BYTES];
-            if let Ok(texture) =
-                Texture::from_ref(bytes, FRAME_SIDE, FRAME_SIDE, ColorFormat::RGB565Swapped)
-            {
-                paint.draw(&DrawCommand::Blit {
-                    pos: Point {
-                        x: Fixed::from_int(img_x),
-                        y: Fixed::from_int(img_y),
-                    },
-                    size: Point {
-                        x: Fixed::from_int(225),
-                        y: Fixed::from_int(225),
-                    },
-                    transform: paint.transform(),
-                    quad: paint.quad(),
-                    texture: &texture,
-                    opa: 255,
-                    radius: Fixed::ZERO,
-                    composite: CompositeMode::SourceOver,
-                });
-            }
-            // Badge: rounded surface rect + bitmap "1/6" stamp.
-            fill_rect!(19, 6, 34, 18, bg, 3);
-            let mut bd = NumBuf::new();
-            bd.push_u32((frame + 1) as u32);
-            bd.push_byte(b'/');
-            bd.push_u32(FRAME_COUNT as u32);
-            let bb = bd.as_bytes();
-            stamp!(19 + (34 - text_w(bb, 2)) / 2, 8, bb, 2, text_c);
+            // Image page is drawn by the ImageBlit/ImageBadge
+            // siblings (see build_core); CoreDemo emits
+            // nothing here so only the blit/badge rects
+            // repaint per frame.
         }
         PAGE_LIST => {
             // 500 items auto-scrolled (pct maps to the full list):
@@ -883,13 +768,11 @@ pub fn bar_prog_entity(world: &mirui::ecs::World) -> Option<mirui::ecs::Entity> 
 #[component]
 #[derive(Default)]
 struct BarTop {
-    #[property]
-    pub fps: Fixed,
 }
 
 #[view(component = BarTop, name = "BarTop", priority = 60)]
 pub(crate) fn bar_top_render(top: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
-    let _ = top.fps;
+    let _ = top;
     let rect = paint.rect();
     let state = paint.state();
     let x0 = rect.x.to_int();
@@ -1038,6 +921,357 @@ pub(crate) fn bar_bottom_render(bottom: component!(), theme: res!(mirui::ui::The
     stamp!((256 - text_w(b"TAP FOR NEXT PAGE", 1)) / 2, 40, b"TAP FOR NEXT PAGE", 1, subtext);
 }
 
+/// Ring page quadrant: one 115x115 corner of the 230x230 ring in
+/// its own rect, so a tick only repaints the quadrants the lit
+/// 90-degree segment actually overlaps (head/tail). `quad`
+/// indexes the corners (0 = top-left 270deg, 1 = top-right
+/// 0deg, 2 = bottom-left 180deg, 3 = bottom-right 90deg);
+/// `anim` is poke-driven (binding pinned ZERO, like BarProg)
+/// so static quadrants never invalidate per tick.
+#[component]
+#[derive(Default)]
+pub struct RingQuad {
+    #[property]
+    pub quad: Fixed,
+    #[property]
+    pub anim: Fixed,
+}
+
+#[view(component = RingQuad, name = "RingQuad", priority = 60)]
+pub(crate) fn ring_quad_render(quad_view: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
+    let rect = paint.rect();
+    let state = paint.state();
+    let x0 = rect.x.to_int();
+    let y0 = rect.y.to_int();
+    let track = ThemedColor::Token(ColorToken::SurfaceVariant).resolve_in(&theme, state);
+    let fill = ThemedColor::Token(ColorToken::Primary).resolve_in(&theme, state);
+    let start_deg = match quad_view.quad.to_int() {
+        1 => 0,
+        2 => 180,
+        3 => 90,
+        _ => 270,
+    };
+    let rrect = Rect {
+        x: Fixed::from_int(x0),
+        y: Fixed::from_int(y0),
+        w: Fixed::from_int(115),
+        h: Fixed::from_int(115),
+    };
+    let outer = Fixed::from_int(106);
+    let inner = Fixed::from_int(94);
+    let (cx, cy) = if start_deg < 1 {
+        (rrect.x, rrect.y + rrect.h)
+    } else if start_deg < 91 {
+        (rrect.x, rrect.y)
+    } else if start_deg < 181 {
+        (rrect.x + rrect.w, rrect.y)
+    } else {
+        (rrect.x + rrect.w, rrect.y + rrect.h)
+    };
+    let pt = |r: Fixed, deg: Fixed| Point {
+        x: cx + r * Fixed::cos_deg(deg - Fixed::from_int(90)),
+        y: cy + r * Fixed::sin_deg(deg - Fixed::from_int(90)),
+    };
+    let sector = |a0: Fixed, a1: Fixed| -> Path {
+        let span = a1 - a0;
+        let steps = (span / Fixed::from_f32(7.5)).to_int().max(1);
+        let mut path = Path::new();
+        for i in 0..=steps {
+            let a = a0 + span * Fixed::from_int(i) / Fixed::from_int(steps);
+            if i == 0 {
+                path.move_to(pt(outer, a));
+            } else {
+                path.line_to(pt(outer, a));
+            }
+        }
+        for i in (0..=steps).rev() {
+            let a = a0 + span * Fixed::from_int(i) / Fixed::from_int(steps);
+            path.line_to(pt(inner, a));
+        }
+        path.close();
+        path
+    };
+    let pct = quad_view.anim.to_int().clamp(0, 99) as u8;
+    let sd = Fixed::from_int(start_deg);
+    let track_path = sector(sd, sd + Fixed::from_int(90));
+    paint.draw(&DrawCommand::FillPath {
+        path: &track_path,
+        transform: paint.transform(),
+        paint: &Paint::Color(track.into()),
+        opa: 255,
+        fill_rule: FillRule::EvenOdd,
+    });
+    let (from, to) = quadrant_overlap(pct, start_deg);
+    if to > from {
+        let a0 = sd + from * Fixed::from_int(90);
+        let a1 = sd + to * Fixed::from_int(90);
+        let seg_path = sector(a0, a1);
+        paint.draw(&DrawCommand::FillPath {
+            path: &seg_path,
+            transform: paint.transform(),
+            paint: &Paint::Color(fill.into()),
+            opa: 255,
+            fill_rule: FillRule::EvenOdd,
+        });
+    }
+}
+
+/// Direct ring anim poke for the shell loop (clone of
+/// `set_bar_anim`): writes the prop and issues the same visual
+/// invalidation the binding commit would. Returns true when
+/// the value changed.
+pub fn set_ring_anim(
+    world: &mut mirui::ecs::World,
+    entity: mirui::ecs::Entity,
+    anim: Fixed,
+) -> bool {
+    match world.get_mut::<RingQuad>(entity) {
+        Some(quad) if quad.anim != anim => {
+            quad.anim = anim;
+            world.invalidate_visual(entity);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The four RingQuad entities indexed by their `quad` prop
+/// (0..3), resolved once after install.
+pub fn ring_quad_entities(world: &mirui::ecs::World) -> [Option<mirui::ecs::Entity>; 4] {
+    let mut entities = [None; 4];
+    for (entity, quad) in world.query::<RingQuad>().iter() {
+        let idx = quad.quad.to_int();
+        if (0..4).contains(&idx) {
+            entities[idx as usize] = Some(entity);
+        }
+    }
+    entities
+}
+
+/// Quadrants overlapped by the lit 90-degree segment at `pct`
+/// (same overlap logic as the paint path): index order matches
+/// the RingQuad `quad` props / `ring_quad_entities`.
+pub fn ring_active_quadrants(pct: u8) -> [bool; 4] {
+    [270, 0, 180, 90].map(|start_deg| {
+        let (from, to) = quadrant_overlap(pct, start_deg);
+        to > from
+    })
+}
+
+/// Ring page centre stamps (FPS label, big number, ms/frame):
+/// fps prop only, so it repaints at the 1 Hz snapshot rate.
+/// The 128x75 rect sits inside the ring's inner radius (94 px
+/// from the centre (128,115); rect corners are ~78 px away),
+/// so its bg clear never erases the quadrant arcs.
+#[component]
+#[derive(Default)]
+struct RingCenter {
+    #[property]
+    pub fps: Fixed,
+}
+
+#[view(component = RingCenter, name = "RingCenter", priority = 60)]
+pub(crate) fn ring_center_render(center: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
+    let rect = paint.rect();
+    let state = paint.state();
+    let x0 = rect.x.to_int();
+    let y0 = rect.y.to_int();
+    let bg = ThemedColor::Token(ColorToken::Surface).resolve_in(&theme, state);
+    let subtext = ThemedColor::Token(ColorToken::OnSurfaceVariant).resolve_in(&theme, state);
+    let text_c = ThemedColor::Token(ColorToken::OnSurface).resolve_in(&theme, state);
+    macro_rules! fill_rect {
+        ($x:expr, $y:expr, $w:expr, $h:expr, $color:expr, $radius:expr) => {{
+            let (fw, fh) = ($w, $h);
+            if fw > 0 && fh > 0 {
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect {
+                        x: Fixed::from_int(x0 + $x),
+                        y: Fixed::from_int(y0 + $y),
+                        w: Fixed::from_int(fw),
+                        h: Fixed::from_int(fh),
+                    },
+                    transform: paint.transform(),
+                    quad: None,
+                    color: $color,
+                    radius: Fixed::from_int($radius),
+                    opa: 255,
+                });
+            }
+        }};
+    }
+    macro_rules! stamp {
+        ($x:expr, $y:expr, $bytes:expr, $scale:expr, $color:expr $(,)?) => {{
+            let mut sx = $x;
+            for &raw in $bytes.iter() {
+                let c = raw.to_ascii_uppercase();
+                let rows = glyph(c);
+                for (row, bits) in rows.iter().enumerate() {
+                    let mut col = 0i32;
+                    while col < 5 {
+                        if bits & (1u8 << (4 - col)) == 0 {
+                            col += 1;
+                            continue;
+                        }
+                        let run_start = col;
+                        while col < 5 && (bits & (1u8 << (4 - col))) != 0 {
+                            col += 1;
+                        }
+                        let run = col - run_start;
+                        fill_rect!(sx + run_start * $scale, $y + row as i32 * $scale, run * $scale, $scale, $color, 0);
+                    }
+                }
+                sx += 6 * $scale;
+            }
+        }};
+    }
+    let text_w = |bytes: &[u8], scale: i32| -> i32 {
+        if bytes.is_empty() {
+            0
+        } else {
+            bytes.len() as i32 * 6 * scale - scale
+        }
+    };
+    fill_rect!(0, 0, 128, 75, bg, 0);
+    stamp!((128 - text_w(b"FPS", 2)) / 2, 0, b"FPS", 2, subtext);
+    let fps_v = center.fps.to_int().max(0);
+    let mut v = NumBuf::new();
+    v.push_u32(fps_v as u32);
+    let vb = v.as_bytes();
+    stamp!((128 - text_w(vb, 6)) / 2, 18, vb, 6, text_c);
+    let mut ms = NumBuf::new();
+    if fps_v > 0 {
+        let t = 10000 / fps_v;
+        ms.push_u32((t / 10) as u32);
+        ms.push_byte(b'.');
+        ms.push_u32((t % 10) as u32);
+        ms.push_str(" MS / FRAME");
+    } else {
+        ms.push_str("-- MS / FRAME");
+    }
+    let mb = ms.as_bytes();
+    stamp!((128 - text_w(mb, 1)) / 2, 68, mb, 1, subtext);
+}
+
+/// Image page blit: own 225x225 rect exactly covering the blit
+/// placement, so a frame advance repaints only the image (the
+/// badge is the separate ImageBadge sibling on top).
+#[component]
+#[derive(Default)]
+struct ImageBlit {
+    #[property]
+    pub frame_index: Fixed,
+}
+
+#[view(component = ImageBlit, name = "ImageBlit", priority = 60)]
+pub(crate) fn image_blit_render(view: component!(), frames: res!(FrameCache), paint: paint!()) {
+    let rect = paint.rect();
+    let x0 = rect.x.to_int();
+    let y0 = rect.y.to_int();
+    let frame = view.frame_index.to_int().clamp(0, (FRAME_COUNT - 1) as i32) as usize;
+    let start = frame * FRAME_BYTES;
+    let bytes = &frames.bytes[start..start + FRAME_BYTES];
+    if let Ok(texture) =
+        Texture::from_ref(bytes, FRAME_SIDE, FRAME_SIDE, ColorFormat::RGB565Swapped)
+    {
+        paint.draw(&DrawCommand::Blit {
+            pos: Point {
+                x: Fixed::from_int(x0),
+                y: Fixed::from_int(y0),
+            },
+            size: Point {
+                x: Fixed::from_int(225),
+                y: Fixed::from_int(225),
+            },
+            transform: paint.transform(),
+            quad: paint.quad(),
+            texture: &texture,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        });
+    }
+}
+
+/// Image page frame badge ("1/6"): rounded surface rect +
+/// bitmap stamp in its own 34x18 rect, bound to frame_index
+/// alongside ImageBlit.
+#[component]
+#[derive(Default)]
+struct ImageBadge {
+    #[property]
+    pub frame_index: Fixed,
+}
+
+#[view(component = ImageBadge, name = "ImageBadge", priority = 60)]
+pub(crate) fn image_badge_render(badge: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
+    let rect = paint.rect();
+    let state = paint.state();
+    let x0 = rect.x.to_int();
+    let y0 = rect.y.to_int();
+    let bg = ThemedColor::Token(ColorToken::Surface).resolve_in(&theme, state);
+    let text_c = ThemedColor::Token(ColorToken::OnSurface).resolve_in(&theme, state);
+    macro_rules! fill_rect {
+        ($x:expr, $y:expr, $w:expr, $h:expr, $color:expr, $radius:expr) => {{
+            let (fw, fh) = ($w, $h);
+            if fw > 0 && fh > 0 {
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect {
+                        x: Fixed::from_int(x0 + $x),
+                        y: Fixed::from_int(y0 + $y),
+                        w: Fixed::from_int(fw),
+                        h: Fixed::from_int(fh),
+                    },
+                    transform: paint.transform(),
+                    quad: None,
+                    color: $color,
+                    radius: Fixed::from_int($radius),
+                    opa: 255,
+                });
+            }
+        }};
+    }
+    macro_rules! stamp {
+        ($x:expr, $y:expr, $bytes:expr, $scale:expr, $color:expr $(,)?) => {{
+            let mut sx = $x;
+            for &raw in $bytes.iter() {
+                let c = raw.to_ascii_uppercase();
+                let rows = glyph(c);
+                for (row, bits) in rows.iter().enumerate() {
+                    let mut col = 0i32;
+                    while col < 5 {
+                        if bits & (1u8 << (4 - col)) == 0 {
+                            col += 1;
+                            continue;
+                        }
+                        let run_start = col;
+                        while col < 5 && (bits & (1u8 << (4 - col))) != 0 {
+                            col += 1;
+                        }
+                        let run = col - run_start;
+                        fill_rect!(sx + run_start * $scale, $y + row as i32 * $scale, run * $scale, $scale, $color, 0);
+                    }
+                }
+                sx += 6 * $scale;
+            }
+        }};
+    }
+    let text_w = |bytes: &[u8], scale: i32| -> i32 {
+        if bytes.is_empty() {
+            0
+        } else {
+            bytes.len() as i32 * 6 * scale - scale
+        }
+    };
+    let frame = badge.frame_index.to_int().clamp(0, (FRAME_COUNT - 1) as i32) as usize;
+    fill_rect!(0, 0, 34, 18, bg, 3);
+    let mut bd = NumBuf::new();
+    bd.push_u32((frame + 1) as u32);
+    bd.push_byte(b'/');
+    bd.push_u32(FRAME_COUNT as u32);
+    let bb = bd.as_bytes();
+    stamp!((34 - text_w(bb, 2)) / 2, 2, bb, 2, text_c);
+}
+
 /// Layout-demo leaf (ui1 layout page): paint-only cell sized and
 /// positioned by the Column/Row containers in build_core, not by
 /// absolute coordinates. kind 0 = flex cell (letter + own laid-out
@@ -1170,20 +1404,20 @@ pub(crate) fn build_core(model: model!(CoreModel)) {
             Stack (width: 256, height: 230) {
                 CoreDemo (width: 256, height: 230,
                     page: ${ Fixed::from_int(i32::from(model.page())) },
-                    anim: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(i32::from(model.anim_pct())) } },
-                    frame_index: ${ Fixed::from_int(i32::from(model.image_frame())) },
-                    core0: ${ Fixed::from_int(i32::from(model.core0_pct())) },
-                    core1: ${ Fixed::from_int(i32::from(model.core1_pct())) },
-                    heap_used: ${ Fixed::from_int(model.heap_used_kib() as i32) },
-                    heap_total: ${ Fixed::from_int(model.heap_total_kib() as i32) },
-                    psram_used: ${ Fixed::from_int(model.psram_used_kib() as i32) },
-                    psram_total: ${ Fixed::from_int(model.psram_total_kib() as i32) },
-                    flash_used: ${ Fixed::from_int(model.flash_used_kib() as i32) },
-                    flash_total: ${ Fixed::from_int(model.flash_total_kib() as i32) },
-                    uptime_s: ${ Fixed::from_int(model.uptime_s() as i32) },
-                    fps: ${ Fixed::from_int(i32::from(model.fps())) }
+                    anim: ${ if model.page() == PAGE_BAR || model.page() == PAGE_RING { Fixed::ZERO } else { Fixed::from_int(i32::from(model.anim_pct())) } },
+                    frame_index: ${ if model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(i32::from(model.image_frame())) } },
+                    core0: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(i32::from(model.core0_pct())) } },
+                    core1: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(i32::from(model.core1_pct())) } },
+                    heap_used: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.heap_used_kib() as i32) } },
+                    heap_total: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.heap_total_kib() as i32) } },
+                    psram_used: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.psram_used_kib() as i32) } },
+                    psram_total: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.psram_total_kib() as i32) } },
+                    flash_used: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.flash_used_kib() as i32) } },
+                    flash_total: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.flash_total_kib() as i32) } },
+                    uptime_s: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.uptime_s() as i32) } },
+                    fps: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(i32::from(model.fps())) } }
                 ) on Tap { model.next_page(); }
-                BarTop (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 0, width: 256, height: 62, fps: ${ Fixed::from_int(i32::from(model.fps())) }) on Tap { model.next_page(); }
+                BarTop (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 0, width: 256, height: 62) on Tap { model.next_page(); }
                 BarDigits (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 62, width: 256, height: 70, fps: ${ Fixed::from_int(i32::from(model.fps())) }) on Tap { model.next_page(); }
                 BarProg (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 168, width: 256, height: 14, anim: ${ Fixed::ZERO }) on Tap { model.next_page(); }
                 BarBottom (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 182, width: 256, height: 48, fps: ${ Fixed::from_int(i32::from(model.fps())) }) on Tap { model.next_page(); }
@@ -1303,6 +1537,29 @@ pub(crate) fn build_bind(model: model!(CoreModel)) {
             Row (width: 256, height: 88, gap: 4) {
                 BindCell (v: ${ Fixed::from_int(i32::from(model.bind_anim()) + 73) }, width: 126, height: 88) on Tap { model.next_page(); }
                 BindCell (v: ${ Fixed::from_int(i32::from(model.bind_anim()) + 149) }, width: 126, height: 88) on Tap { model.next_page(); }
+            }
+        }
+    };
+}
+
+/// Ring/image page siblings as their own compose root (same
+/// split as `build_bind`): build_core is at the fat-LTO
+/// interpolation ceiling, so these seven siblings live here
+/// instead. The outer Column replicates build_core's wrapper
+/// verbatim, so the Stack lands at identical coordinates;
+/// geometry/props are unchanged from the build_core versions.
+#[compose]
+pub(crate) fn build_pages_extra(model: model!(CoreModel)) {
+    ui! {
+        Column (grow: 1.0, padding: Padding::hv_px(52, 24), justify: JustifyContent::Center, align: AlignItems::Center) {
+            Stack (width: 256, height: 230) {
+                RingQuad (visible: ${ model.page() == PAGE_RING }, left: 13, top: 0, width: 115, height: 115, quad: ${ Fixed::from_int(0) }, anim: ${ Fixed::ZERO }) on Tap { model.next_page(); }
+                RingQuad (visible: ${ model.page() == PAGE_RING }, left: 128, top: 0, width: 115, height: 115, quad: ${ Fixed::from_int(1) }, anim: ${ Fixed::ZERO }) on Tap { model.next_page(); }
+                RingQuad (visible: ${ model.page() == PAGE_RING }, left: 13, top: 115, width: 115, height: 115, quad: ${ Fixed::from_int(2) }, anim: ${ Fixed::ZERO }) on Tap { model.next_page(); }
+                RingQuad (visible: ${ model.page() == PAGE_RING }, left: 128, top: 115, width: 115, height: 115, quad: ${ Fixed::from_int(3) }, anim: ${ Fixed::ZERO }) on Tap { model.next_page(); }
+                RingCenter (visible: ${ model.page() == PAGE_RING }, left: 64, top: 84, width: 128, height: 75, fps: ${ Fixed::from_int(i32::from(model.fps())) }) on Tap { model.next_page(); }
+                ImageBlit (visible: ${ model.page() == PAGE_IMAGE }, left: 15, top: 2, width: 225, height: 225, frame_index: ${ Fixed::from_int(i32::from(model.image_frame())) }) on Tap { model.next_page(); }
+                ImageBadge (visible: ${ model.page() == PAGE_IMAGE }, left: 19, top: 6, width: 34, height: 18, frame_index: ${ Fixed::from_int(i32::from(model.image_frame())) }) on Tap { model.next_page(); }
             }
         }
     };

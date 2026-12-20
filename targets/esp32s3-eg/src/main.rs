@@ -152,6 +152,12 @@ async fn main(spawner: Spawner) -> ! {
         data: initial,
         ui: UiState::default(),
     };
+    #[cfg(feature = "boot-bar")]
+    {
+        // Boot straight into the BAR page for frame-period measurement
+        // (mirrors mirui-core boot-bar); default stays on the image page.
+        scene.ui.test_image = false;
+    }
     let mut last_scene: Option<Scene> = None;
     let mut touch_down = false;
     let mut last_x: u16 = 0;

@@ -1,5 +1,7 @@
 //! esp_slint's `linker_be_nice` (minus the Slint compile calls),
 //! keeping `-Tlinkall.x` as the last linker script.
+use std::fmt::Write;
+
 fn main() {
     linker_be_nice();
     write_rwtext_hook();
@@ -7,19 +9,14 @@ fn main() {
     println!("cargo:rustc-link-arg=-Tlinkall.x");
 }
 
-/// Generates `rwtext_hook.x` in OUT_DIR for esp-hal's built-in
-/// `ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK` include (see `.cargo/config.toml`).
-/// The file must always exist: with the env flag on, esp-hal's `rwtext.x`
-/// unconditionally INCLUDEs it, and the payload lands inside `.rwtext`, so
-/// esp-hal's `.rwdata_dummy` charges shared DRAM automatically. Feature off
-/// writes a comment-only hook (zero bytes linked); feature on installs the
-/// `MIRUI_IRAM_HOOK` placements bracketing `__mirui_iram_start`/`_end`.
+/// esp-hal includes this fragment inside `.rwtext` even when it is empty.
+/// Keeping the code there charges `.rwdata_dummy` for the shared SRAM.
 fn write_rwtext_hook() {
     println!("cargo:rerun-if-env-changed=ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK");
     let out_dir =
         std::env::var("OUT_DIR").expect("mirui-iram: OUT_DIR not set by Cargo");
-    let iram_enabled = std::env::var_os("CARGO_FEATURE_MIRUI_IRAM").is_some();
-    if iram_enabled {
+    let mut hook = String::new();
+    if cfg!(feature = "mirui-iram") {
         // Fail loudly instead of silently linking from flash: the env flag
         // only applies when building from this target dir (Cargo config
         // discovery is cwd-based), so `-p` builds from the workspace root
@@ -36,12 +33,31 @@ fn write_rwtext_hook() {
         // If esp-hal ever stops including the hook (no __mirui_iram_start
         // defined), fail the link instead of silently running from flash.
         println!("cargo:rustc-link-arg=-Wl,--require-defined=__mirui_iram_start");
+
+        hook.push_str("__mirui_iram_start = .;\n");
+        place(&mut hook, "base", BASE);
+        let mut budget_kib = 24;
+        if cfg!(feature = "mirui-iram-frame") {
+            place(&mut hook, "frame", FRAME);
+            budget_kib = 64;
+        }
+        if cfg!(feature = "mirui-iram-fast") {
+            place(&mut hook, "fast", FAST);
+            budget_kib = 104;
+        }
+        hook.push_str("__mirui_iram_end = .;\n");
+        writeln!(
+            hook,
+            "ASSERT(__mirui_iram_end - __mirui_iram_start <= {budget_kib}K, \
+             \"mirui-iram: exceeded {budget_kib} KiB budget\");"
+        )
+        .unwrap();
+        if cfg!(feature = "mirui-iram-frame") {
+            hook.push_str(
+                "ASSERT(SIZEOF(.stack) >= 96K, \"mirui-iram: less than 96 KiB of stack reserved\");\n",
+            );
+        }
     }
-    let hook = if iram_enabled {
-        MIRUI_IRAM_HOOK
-    } else {
-        "/* mirui-iram feature off: no code moved to IRAM */\n"
-    };
     let hook_path = std::path::Path::new(&out_dir).join("rwtext_hook.x");
     std::fs::write(&hook_path, hook).unwrap_or_else(|e| {
         panic!("mirui-iram: cannot write {}: {e}", hook_path.display())
@@ -49,44 +65,82 @@ fn write_rwtext_hook() {
     println!("cargo:rustc-link-search={out_dir}");
 }
 
-/// Linker fragment for the `mirui-iram` feature: exactly the 18 functions
-/// frozen in `docs/mirui-frame-timing.md` (render paint + damage collect,
-/// plus their two emitted closures = 20 symbols, ~19 KiB of code, within
-/// the 24 KiB budget; no diagnostic padding). Each symbol grabs its
-/// `.literal` companion first, then its `.text`. Patterns are full mangled
-/// prefixes ending at the trailing `17h` (hash part wildcarded, never
-/// matched literally), which keeps out near-misses such as
-/// `render_views_3d` and `draw_visible_tree_offset` (for
-/// `draw_tree_offset`); closure anchors stop at `28_` instead of spelling
-/// out the `$u7b$...` escaping. No `.rodata` grabs: switch tables already
-/// land in RWDATA. If every pattern misses (renamed symbols or hook not
-/// included), the ASSERT fails the link instead of passing silently.
-const MIRUI_IRAM_HOOK: &str = r##"/* mirui-iram: opt-in IRAM placement (feature `mirui-iram`) */
-__mirui_iram_start = .;
-*(.literal._ZN5mirui2ui13render_system5paint17draw_tree_content17h* .text._ZN5mirui2ui13render_system5paint17draw_tree_content17h*)
-*(.literal._ZN5mirui2ui13render_system5paint24draw_visible_tree_offset17h* .text._ZN5mirui2ui13render_system5paint24draw_visible_tree_offset17h*)
-*(.literal._ZN5mirui2ui13render_system5paint24draw_visible_tree_offset28_* .text._ZN5mirui2ui13render_system5paint24draw_visible_tree_offset28_*)
-*(.literal._ZN5mirui2ui13render_system5paint16draw_tree_offset17h* .text._ZN5mirui2ui13render_system5paint16draw_tree_offset17h*)
-*(.literal._ZN5mirui2ui13render_system5paint12render_views17h* .text._ZN5mirui2ui13render_system5paint12render_views17h*)
-*(.literal._ZN5mirui2ui13render_system5paint18render_region_with17h* .text._ZN5mirui2ui13render_system5paint18render_region_with17h*)
-*(.literal._ZN5mirui2ui13render_system5paint20draw_prepared_region17h* .text._ZN5mirui2ui13render_system5paint20draw_prepared_region17h*)
-*(.literal._ZN5mirui2ui13render_system5paint35first_visible_child_opaquely_covers17h* .text._ZN5mirui2ui13render_system5paint35first_visible_child_opaquely_covers17h*)
-*(.literal._ZN5mirui2ui13render_system5paint20entity_opaque_covers17h* .text._ZN5mirui2ui13render_system5paint20entity_opaque_covers17h*)
-*(.literal._ZN5mirui2ui13render_system5paint12DrawStorages3new17h* .text._ZN5mirui2ui13render_system5paint12DrawStorages3new17h*)
-*(.literal._ZN5mirui2ui13render_system5paint22prepare_paint_requests17h* .text._ZN5mirui2ui13render_system5paint22prepare_paint_requests17h*)
-*(.literal._ZN5mirui2ui13render_system6damage30try_collect_dirty_regions_into17h* .text._ZN5mirui2ui13render_system6damage30try_collect_dirty_regions_into17h*)
-*(.literal._ZN5mirui2ui13render_system6damage25acknowledge_painted_frame17h* .text._ZN5mirui2ui13render_system6damage25acknowledge_painted_frame17h*)
-*(.literal._ZN5mirui2ui13render_system6damage22visible_paint_coverage17h* .text._ZN5mirui2ui13render_system6damage22visible_paint_coverage17h*)
-*(.literal._ZN5mirui2ui13render_system6damage22visible_paint_coverage28_* .text._ZN5mirui2ui13render_system6damage22visible_paint_coverage28_*)
-*(.literal._ZN5mirui2ui13render_system6damage19prepare_dirty_rects17h* .text._ZN5mirui2ui13render_system6damage19prepare_dirty_rects17h*)
-*(.literal._ZN5mirui2ui13render_system6damage26needs_geometry_preparation17h* .text._ZN5mirui2ui13render_system6damage26needs_geometry_preparation17h*)
-*(.literal._ZN5mirui2ui13render_system6damage13visual_bounds17h* .text._ZN5mirui2ui13render_system6damage13visual_bounds17h*)
-*(.literal._ZN5mirui2ui13render_system14prepared_paint13PreparedPaint14matching_views17h* .text._ZN5mirui2ui13render_system14prepared_paint13PreparedPaint14matching_views17h*)
-*(.literal._ZN5mirui2ui4view8registry12ViewRegistry22reconcile_observations17h* .text._ZN5mirui2ui4view8registry12ViewRegistry22reconcile_observations17h*)
-__mirui_iram_end = .;
-ASSERT(__mirui_iram_end > __mirui_iram_start, "mirui-iram: rwtext hook moved no code into IRAM; check ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK=true and the patterns in build.rs MIRUI_IRAM_HOOK");
-ASSERT(__mirui_iram_end - __mirui_iram_start <= 24576, "mirui-iram: IRAM payload exceeds the 24 KiB budget (24576 B); shrink MIRUI_IRAM_HOOK in build.rs");
-"##;
+/// Keep Xtensa literal pools with their code. Match ordinary `.text._ZN…`
+/// inputs only: `.text.unlikely.*` stays in Flash even for a whole module.
+fn place(hook: &mut String, group: &str, patterns: &[&str]) {
+    writeln!(hook, "__mirui_{group}_start = .;").unwrap();
+    for pattern in patterns {
+        writeln!(hook, "*(.literal.{pattern} .text.{pattern})").unwrap();
+    }
+    writeln!(hook, "__mirui_{group}_end = .;").unwrap();
+    writeln!(
+        hook,
+        "ASSERT(__mirui_{group}_end > __mirui_{group}_start, \
+         \"mirui-iram: no matches for {group}; check symbol names\");"
+    )
+    .unwrap();
+}
+
+// Original paint + damage group. Stop at the hash or closure prefix to
+// exclude similarly named paths such as `render_views_3d`.
+const BASE: &[&str] = &[
+    "_ZN5mirui2ui13render_system5paint17draw_tree_content17h*",
+    "_ZN5mirui2ui13render_system5paint24draw_visible_tree_offset17h*",
+    "_ZN5mirui2ui13render_system5paint24draw_visible_tree_offset28_*",
+    "_ZN5mirui2ui13render_system5paint16draw_tree_offset17h*",
+    "_ZN5mirui2ui13render_system5paint12render_views17h*",
+    "_ZN5mirui2ui13render_system5paint18render_region_with17h*",
+    "_ZN5mirui2ui13render_system5paint20draw_prepared_region17h*",
+    "_ZN5mirui2ui13render_system5paint35first_visible_child_opaquely_covers17h*",
+    "_ZN5mirui2ui13render_system5paint20entity_opaque_covers17h*",
+    "_ZN5mirui2ui13render_system5paint12DrawStorages3new17h*",
+    "_ZN5mirui2ui13render_system5paint22prepare_paint_requests17h*",
+    "_ZN5mirui2ui13render_system6damage30try_collect_dirty_regions_into17h*",
+    "_ZN5mirui2ui13render_system6damage25acknowledge_painted_frame17h*",
+    "_ZN5mirui2ui13render_system6damage22visible_paint_coverage17h*",
+    "_ZN5mirui2ui13render_system6damage22visible_paint_coverage28_*",
+    "_ZN5mirui2ui13render_system6damage19prepare_dirty_rects17h*",
+    "_ZN5mirui2ui13render_system6damage26needs_geometry_preparation17h*",
+    "_ZN5mirui2ui13render_system6damage13visual_bounds17h*",
+    "_ZN5mirui2ui13render_system14prepared_paint13PreparedPaint14matching_views17h*",
+    "_ZN5mirui2ui4view8registry12ViewRegistry22reconcile_observations17h*",
+];
+
+// Frame scheduling, ECS reads and fills. Avoid pulling in the entire
+// render_system (layout, text and offscreen planning) on a small target.
+const FRAME: &[&str] = &[
+    "_ZN5mirui3app5frame*",
+    "_ZN5mirui3app6runner*",
+    "_ZN5mirui3ecs5world5World3get17h*",
+    "_ZN5mirui3ecs5world5World8resource17h*",
+    "_ZN5mirui3ecs5world5World12resource_mut17h*",
+    "_ZN5mirui3ecs5world5World7storage17h*",
+    "_ZN5mirui3ecs5world*component_storage17h*",
+    "_ZN5mirui3ecs5world*resource_value17h*",
+    "_ZN5mirui6render8backends2sw9rect_fill*",
+    "_ZN5mirui2ui13render_system14prepared_paint*",
+];
+
+// Additional BAR PC samples: change tracking, view dispatch, board flush
+// and the type checks shared by ECS lookups. See docs/mirui-frame-timing.md.
+const FAST: &[&str] = &[
+    "_ZN5mirui3ecs5world17resource_slot_mut17h*",
+    "_ZN5mirui3ecs5world5World19get_mut_with_change17h*",
+    "_ZN5mirui3ecs5world23record_component_change17h*",
+    "_ZN5mirui2ui5dirty*",
+    "_ZN5mirui2ui6branch*",
+    "_ZN5mirui2ui4view8registry*",
+    "_ZN5mirui2ui8bindings*",
+    "_ZN5mirui2ui7outputs9relations15OutputRelations9reconcile17h*",
+    "_ZN5mirui2ui9lifecycle*prepare*",
+    "_ZN5mirui2ui5state*",
+    "_ZN5mirui4core4time*",
+    "_ZN5mirui4anim18sync_delta_time_ms17h*",
+    "_ZN*mirui..render..backends..sw..SwRenderer*17poll_draw_request17h*",
+    "_ZN*wsesp32_esp32s3_mirui_core..surface..BoardSurface*Surface$GT$*",
+    "_ZN7esp_hal3spi6master*",
+    "_ZN*core..any..Any$GT$7type_id17h*",
+];
 
 fn linker_be_nice() {
     let args: Vec<String> = std::env::args().collect();

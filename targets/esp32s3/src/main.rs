@@ -92,8 +92,10 @@ async fn main(spawner: Spawner) -> ! {
     // Diagnostics off for clean FPS measurement (ui1 transplant
     // round): these plugins log per 30-60 frames and hold trace
     // buffers (~13 FPS measured). Uncomment to restore PHASE/PERF.
-    // app.add_plugin(mirui::app::plugins::PerfReportPlugin::new(60).with_sink(perf_report_sink));
-    // app.add_plugin(board::PhaseLogPlugin::default());
+    #[cfg(feature = "phase-log")]
+    app.add_plugin(mirui::app::plugins::PerfReportPlugin::new(60).with_sink(perf_report_sink));
+    #[cfg(feature = "phase-log")]
+    app.add_plugin(board::PhaseLogPlugin::default());
     app.with_default_systems();
 
     // Initial snapshot: captured heap/PSRAM totals; the sampler fills
@@ -123,6 +125,25 @@ async fn main(spawner: Spawner) -> ! {
     // Second handle for the main loop's animation driver (high-refresh
     // mode); clones share the one model instance with the sampler's.
     let mut anim_handle = handle.clone();
+    // boot-bar: model boots into the image page; one toggle steps
+    // image -> bar (all test flags clear) for straight-to-BAR capture.
+    #[cfg(feature = "boot-bar")]
+    if anim_handle.test_image() {
+        anim_handle.toggle_test_mode();
+    }
+    // boot-ring / boot-complex: two / three toggles step
+    // image -> bar -> ring -> complex (mutually exclusive with boot-bar).
+    #[cfg(feature = "boot-ring")]
+    if anim_handle.test_image() {
+        anim_handle.toggle_test_mode();
+        anim_handle.toggle_test_mode();
+    }
+    #[cfg(feature = "boot-complex")]
+    if anim_handle.test_image() {
+        anim_handle.toggle_test_mode();
+        anim_handle.toggle_test_mode();
+        anim_handle.toggle_test_mode();
+    }
     let sampler_spawn_failed = match monitor::sampler_task(handle, inputs) {
         Ok(token) => {
             spawner.spawn(token);
