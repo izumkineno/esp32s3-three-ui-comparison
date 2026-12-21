@@ -138,6 +138,11 @@ const FAST: &[&str] = &[
     "_ZN5mirui4anim18sync_delta_time_ms17h*",
     "_ZN*mirui..render..backends..sw..SwRenderer*17poll_draw_request17h*",
     "_ZN*wsesp32_esp32s3_mirui_core..surface..BoardSurface*Surface$GT$*",
+    "_ZN*wsesp32_esp32s3_mirui_core7surface12BoardSurface*flush_scan*",
+    "_ZN*wsesp32_esp32s3_mirui_core7surface12BoardSurface*flush_direct*",
+    "_ZN*wsesp32_esp32s3_mirui_core7surface12BoardSurface*write_pushed*",
+    "_ZN*wsesp32_esp32s3_mirui_core7surface12BoardSurface*copy_to_shadow*",
+    "_ZN*wsesp32_esp32s3_mirui_core7surface12BoardSurface*invalidate_rect*",
     "_ZN7esp_hal3spi6master*",
     "_ZN*core..any..Any$GT$7type_id17h*",
 ];

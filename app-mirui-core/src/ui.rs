@@ -343,8 +343,19 @@ pub(crate) fn core_demo_render(
     let pct = demo.anim.to_int().clamp(0, 99);
     let fps_v = demo.fps.to_int().max(0);
 
-    // Background (matches the demo root clear).
-    fill_rect!(0, 0, 256, 230, bg, 0);
+    // Background (matches the demo root clear). On IMAGE only the
+    // margins around the opaque 225x225 blit are filled: region
+    // repaint replays this paint for the blit-sized dirty region,
+    // so the full fill was pure overhead (~50k px/frame), while
+    // the margins still need covering on the page-entry frame.
+    if page == PAGE_IMAGE {
+        fill_rect!(0, 0, 15, 230, bg, 0);
+        fill_rect!(240, 0, 16, 230, bg, 0);
+        fill_rect!(15, 0, 225, 2, bg, 0);
+        fill_rect!(15, 227, 225, 3, bg, 0);
+    } else {
+        fill_rect!(0, 0, 256, 230, bg, 0);
+    }
 
     match page {
         PAGE_DASHBOARD => {
@@ -488,10 +499,10 @@ pub(crate) fn core_demo_render(
             }
         }
         PAGE_IMAGE => {
-            // Image page is drawn by the ImageBlit/ImageBadge
-            // siblings (see build_core); CoreDemo emits
-            // nothing here so only the blit/badge rects
-            // repaint per frame.
+            // Image page is drawn by the ImageBlit sibling
+            // (see build_pages_extra); CoreDemo emits
+            // nothing here so only the blit rect
+            // repaints per frame.
         }
         PAGE_LIST => {
             // 500 items auto-scrolled (pct maps to the full list):
@@ -1153,8 +1164,8 @@ pub(crate) fn ring_center_render(center: component!(), theme: res!(mirui::ui::Th
 }
 
 /// Image page blit: own 225x225 rect exactly covering the blit
-/// placement, so a frame advance repaints only the image (the
-/// badge is the separate ImageBadge sibling on top).
+/// placement, so a frame advance repaints only the image; the
+/// frame badge is painted in the same pass on top.
 #[component]
 #[derive(Default)]
 struct ImageBlit {
@@ -1163,7 +1174,7 @@ struct ImageBlit {
 }
 
 #[view(component = ImageBlit, name = "ImageBlit", priority = 60)]
-pub(crate) fn image_blit_render(view: component!(), frames: res!(FrameCache), paint: paint!()) {
+pub(crate) fn image_blit_render(view: component!(), frames: res!(FrameCache), theme: res!(mirui::ui::Theme), paint: paint!()) {
     let rect = paint.rect();
     let x0 = rect.x.to_int();
     let y0 = rect.y.to_int();
@@ -1190,34 +1201,22 @@ pub(crate) fn image_blit_render(view: component!(), frames: res!(FrameCache), pa
             composite: CompositeMode::SourceOver,
         });
     }
-}
-
-/// Image page frame badge ("1/6"): rounded surface rect +
-/// bitmap stamp in its own 34x18 rect, bound to frame_index
-/// alongside ImageBlit.
-#[component]
-#[derive(Default)]
-struct ImageBadge {
-    #[property]
-    pub frame_index: Fixed,
-}
-
-#[view(component = ImageBadge, name = "ImageBadge", priority = 60)]
-pub(crate) fn image_badge_render(badge: component!(), theme: res!(mirui::ui::Theme), paint: paint!()) {
-    let rect = paint.rect();
+    // Frame badge ("1/6") inset 4px, painted in the same pass
+    // (mirrors app FrameArt): merging the former ImageBadge
+    // sibling removes one entity from the per-frame region walk.
     let state = paint.state();
-    let x0 = rect.x.to_int();
-    let y0 = rect.y.to_int();
-    let bg = ThemedColor::Token(ColorToken::Surface).resolve_in(&theme, state);
+    let badge_bg = ThemedColor::Token(ColorToken::Surface).resolve_in(&theme, state);
     let text_c = ThemedColor::Token(ColorToken::OnSurface).resolve_in(&theme, state);
-    macro_rules! fill_rect {
+    let bx0 = x0 + 4;
+    let by0 = y0 + 4;
+    macro_rules! bfill {
         ($x:expr, $y:expr, $w:expr, $h:expr, $color:expr, $radius:expr) => {{
             let (fw, fh) = ($w, $h);
             if fw > 0 && fh > 0 {
                 paint.draw(&DrawCommand::Fill {
                     area: Rect {
-                        x: Fixed::from_int(x0 + $x),
-                        y: Fixed::from_int(y0 + $y),
+                        x: Fixed::from_int(bx0 + $x),
+                        y: Fixed::from_int(by0 + $y),
                         w: Fixed::from_int(fw),
                         h: Fixed::from_int(fh),
                     },
@@ -1230,7 +1229,7 @@ pub(crate) fn image_badge_render(badge: component!(), theme: res!(mirui::ui::The
             }
         }};
     }
-    macro_rules! stamp {
+    macro_rules! bst {
         ($x:expr, $y:expr, $bytes:expr, $scale:expr, $color:expr $(,)?) => {{
             let mut sx = $x;
             for &raw in $bytes.iter() {
@@ -1248,7 +1247,7 @@ pub(crate) fn image_badge_render(badge: component!(), theme: res!(mirui::ui::The
                             col += 1;
                         }
                         let run = col - run_start;
-                        fill_rect!(sx + run_start * $scale, $y + row as i32 * $scale, run * $scale, $scale, $color, 0);
+                        bfill!(sx + run_start * $scale, $y + row as i32 * $scale, run * $scale, $scale, $color, 0);
                     }
                 }
                 sx += 6 * $scale;
@@ -1262,15 +1261,15 @@ pub(crate) fn image_badge_render(badge: component!(), theme: res!(mirui::ui::The
             bytes.len() as i32 * 6 * scale - scale
         }
     };
-    let frame = badge.frame_index.to_int().clamp(0, (FRAME_COUNT - 1) as i32) as usize;
-    fill_rect!(0, 0, 34, 18, bg, 3);
+    bfill!(0, 0, 34, 18, badge_bg, 3);
     let mut bd = NumBuf::new();
     bd.push_u32((frame + 1) as u32);
     bd.push_byte(b'/');
     bd.push_u32(FRAME_COUNT as u32);
     let bb = bd.as_bytes();
-    stamp!((34 - text_w(bb, 2)) / 2, 2, bb, 2, text_c);
+    bst!((34 - text_w(bb, 2)) / 2, 2, bb, 2, text_c);
 }
+
 
 /// Layout-demo leaf (ui1 layout page): paint-only cell sized and
 /// positioned by the Column/Row containers in build_core, not by
@@ -1404,18 +1403,18 @@ pub(crate) fn build_core(model: model!(CoreModel)) {
             Stack (width: 256, height: 230) {
                 CoreDemo (width: 256, height: 230,
                     page: ${ Fixed::from_int(i32::from(model.page())) },
-                    anim: ${ if model.page() == PAGE_BAR || model.page() == PAGE_RING { Fixed::ZERO } else { Fixed::from_int(i32::from(model.anim_pct())) } },
+                    anim: ${ if model.page() == PAGE_BAR || model.page() == PAGE_RING || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(i32::from(model.anim_pct())) } },
                     frame_index: ${ if model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(i32::from(model.image_frame())) } },
-                    core0: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(i32::from(model.core0_pct())) } },
-                    core1: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(i32::from(model.core1_pct())) } },
-                    heap_used: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.heap_used_kib() as i32) } },
-                    heap_total: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.heap_total_kib() as i32) } },
-                    psram_used: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.psram_used_kib() as i32) } },
-                    psram_total: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.psram_total_kib() as i32) } },
-                    flash_used: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.flash_used_kib() as i32) } },
-                    flash_total: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.flash_total_kib() as i32) } },
-                    uptime_s: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(model.uptime_s() as i32) } },
-                    fps: ${ if model.page() == PAGE_BAR { Fixed::ZERO } else { Fixed::from_int(i32::from(model.fps())) } }
+                    core0: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(i32::from(model.core0_pct())) } },
+                    core1: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(i32::from(model.core1_pct())) } },
+                    heap_used: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(model.heap_used_kib() as i32) } },
+                    heap_total: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(model.heap_total_kib() as i32) } },
+                    psram_used: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(model.psram_used_kib() as i32) } },
+                    psram_total: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(model.psram_total_kib() as i32) } },
+                    flash_used: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(model.flash_used_kib() as i32) } },
+                    flash_total: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(model.flash_total_kib() as i32) } },
+                    uptime_s: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(model.uptime_s() as i32) } },
+                    fps: ${ if model.page() == PAGE_BAR || model.page() == PAGE_IMAGE { Fixed::ZERO } else { Fixed::from_int(i32::from(model.fps())) } }
                 ) on Tap { model.next_page(); }
                 BarTop (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 0, width: 256, height: 62) on Tap { model.next_page(); }
                 BarDigits (visible: ${ model.page() == PAGE_BAR }, left: 0, top: 62, width: 256, height: 70, fps: ${ Fixed::from_int(i32::from(model.fps())) }) on Tap { model.next_page(); }
@@ -1544,8 +1543,9 @@ pub(crate) fn build_bind(model: model!(CoreModel)) {
 
 /// Ring/image page siblings as their own compose root (same
 /// split as `build_bind`): build_core is at the fat-LTO
-/// interpolation ceiling, so these seven siblings live here
-/// instead. The outer Column replicates build_core's wrapper
+/// interpolation ceiling, so these six siblings live here
+/// instead (the frame badge is painted inside ImageBlit).
+/// The outer Column replicates build_core's wrapper
 /// verbatim, so the Stack lands at identical coordinates;
 /// geometry/props are unchanged from the build_core versions.
 #[compose]
@@ -1559,7 +1559,6 @@ pub(crate) fn build_pages_extra(model: model!(CoreModel)) {
                 RingQuad (visible: ${ model.page() == PAGE_RING }, left: 128, top: 115, width: 115, height: 115, quad: ${ Fixed::from_int(3) }, anim: ${ Fixed::ZERO }) on Tap { model.next_page(); }
                 RingCenter (visible: ${ model.page() == PAGE_RING }, left: 64, top: 84, width: 128, height: 75, fps: ${ Fixed::from_int(i32::from(model.fps())) }) on Tap { model.next_page(); }
                 ImageBlit (visible: ${ model.page() == PAGE_IMAGE }, left: 15, top: 2, width: 225, height: 225, frame_index: ${ Fixed::from_int(i32::from(model.image_frame())) }) on Tap { model.next_page(); }
-                ImageBadge (visible: ${ model.page() == PAGE_IMAGE }, left: 19, top: 6, width: 34, height: 18, frame_index: ${ Fixed::from_int(i32::from(model.image_frame())) }) on Tap { model.next_page(); }
             }
         }
     };

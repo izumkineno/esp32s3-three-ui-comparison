@@ -1,0 +1,34 @@
+[build]
+target = "xtensa-esp32s3-none-elf"
+
+[target.'cfg(target_arch = "xtensa")']
+runner    = "espflash flash --monitor --flash-size 16mb"
+rustflags = [
+  "-C", "link-arg=-nostartfiles",
+]
+
+[env]
+ESP_LOG = "info"
+ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
+ESP_TOOLCHAIN = { value = "llvm", force = true }
+DEP_LV_CONFIG_PATH = { value = "conf", relative = true }
+# oxivgl-sys compiles LVGL's C with esp-clang (llvm mode); see docs/toolchains.md
+# upstream. force=true so a stale shell value cannot silently flip toolchains.
+# oxivgl-sys 0.2.6 (published) compiles LVGL C via cc's default compiler
+# detection and parses headers with bindgen+libclang; ESP_TOOLCHAIN above
+# is only honored by newer upstream. These three env vars are the
+# published build's actual inputs on this machine:
+#  - CC/AR_<target>: xtensa GCC from PATH (the esp rustup toolchain bin).
+#  - LIBCLANG_PATH: dir containing libclang.dll — esp-clang/bin (the
+#    shell env points at the dll file; esp-clang/lib only has .a files).
+#  - CLANG_PATH: intentionally the (nonexistent) esp-clang driver path,
+#    so bindgen's include detection finds nothing and adds NO host-clang
+#    resource headers that would shadow esp libclang's own stdint.h.
+CC_xtensa_esp32s3_none_elf = { value = "xtensa-esp32s3-elf-gcc", force = true }
+AR_xtensa_esp32s3_none_elf = { value = "xtensa-esp32s3-elf-ar", force = true }
+LIBCLANG_PATH = { value = "C:/Users/14657/.rustup/toolchains/esp/xtensa-esp32-elf-clang/esp-clang/bin", force = true }
+CLANG_PATH = { value = "C:/Users/14657/.rustup/toolchains/esp/xtensa-esp32-elf-clang/esp-clang/bin/clang", force = true }
+BINDGEN_EXTRA_CLANG_ARGS = { value = "-isystem C:/Users/14657/.rustup/toolchains/esp/xtensa-esp-elf/picolibc/include -isystem C:/Users/14657/.rustup/toolchains/esp/xtensa-esp-elf/lib/gcc/xtensa-esp-elf/14.2.0/include", force = true }
+
+[unstable]
+build-std = ["core", "alloc"]

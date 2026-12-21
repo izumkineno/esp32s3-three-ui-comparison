@@ -22,6 +22,7 @@
 | [three-ui-image-benchmark.md](three-ui-image-benchmark.md) | 三套 UI 框架图片帧循环测试页（IMAGE TEST）实测：6×225×225 帧 + `1/6..6/6` 帧号角标默认开机循环、各框架最快图像路径（PSRAM 缓存/静态纹理/直写 framebuffer）、FPS/内存/flush 对比与优化前后 | 测试图片渲染能力、比较三套 UI 图像路径或规划 DMA 写屏时 |
 | [three-ui-framework-comparison-report.md](three-ui-framework-comparison-report.md) | 三套 UI 框架综合对比与选型报告：汇总条形/复杂/图片页实测，比较性能、内存、体积、开发体验、工具链风险，给出场景选型与优化优先级 | 做 UI 框架选型、架构评审、向他人解释三套框架优劣时 |
 | [ui1-benchmark.md](ui1-benchmark.md) | ui1 core-only mirui 四页（bar/ring/complex/image）复测基准：diag 口径 FPS/阶段/热点 span、clean 锚点、eg 对照基线与初步差距 | 做 ui1 vs eg 对比、查 core-only 各页瓶颈时 |
+| [lvgl-four-page-benchmark.md](lvgl-four-page-benchmark.md) | LVGL（oxivgl 0.9.2/LVGL 9.5.0）四页测试固件：Rust 绑定选型、xtensa-gcc 构建路线、四页实现映射、三处失效粒度缺陷（bar 钳位双峰、LV_INV_BUF_SIZE 溢出整屏失效、RING 整环失效）与修复后四页实测对比 | 新建 LVGL 栈、复查 LVGL 失效粒度问题、或对比五栈四页性能时 |
 
 ## 推荐阅读顺序
 

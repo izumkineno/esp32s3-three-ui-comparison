@@ -49,7 +49,6 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::ring_quad_render::view());
     app.with_widget(ui::ring_center_render::view());
     app.with_widget(ui::image_blit_render::view());
-    app.with_widget(ui::image_badge_render::view());
     app.with_widget(ui::layout_cell_render::view());
     app.with_widget(ui::bind_cell_render::view());
     let root = app.spawn_root().id();

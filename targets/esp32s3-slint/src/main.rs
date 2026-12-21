@@ -95,6 +95,13 @@ async fn main(spawner: Spawner) -> ! {
         // (mirrors mirui-core boot-bar); default stays on the image page.
         ui.set_test_image(false);
     }
+    #[cfg(feature = "boot-ring")]
+    {
+        // Boot straight into the RING page for frame-period measurement;
+        // mutually exclusive with boot-bar by convention.
+        ui.set_test_image(false);
+        ui.set_test_ring(true);
+    }
     esp_println::println!("[INFO][{}] UI: Dashboard created", module_path!());
 
     // Initial snapshot: captured heap/PSRAM totals; the sampler fills

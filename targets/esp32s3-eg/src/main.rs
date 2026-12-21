@@ -158,6 +158,13 @@ async fn main(spawner: Spawner) -> ! {
         // (mirrors mirui-core boot-bar); default stays on the image page.
         scene.ui.test_image = false;
     }
+    #[cfg(feature = "boot-ring")]
+    {
+        // Boot straight into the RING page for frame-period measurement;
+        // mutually exclusive with boot-bar by convention.
+        scene.ui.test_image = false;
+        scene.ui.test_ring = true;
+    }
     let mut last_scene: Option<Scene> = None;
     let mut touch_down = false;
     let mut last_x: u16 = 0;

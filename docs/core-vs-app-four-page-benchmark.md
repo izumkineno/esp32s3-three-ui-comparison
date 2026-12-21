@@ -13,14 +13,15 @@
 
 | 页面 | core plain | core fast | core fast+逐页opt | app plain（壁钟 / MON） | app fast（壁钟 / MON） |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| BAR | 5.942 | 1.320 | 1.312 | 10.070 / 11.71 | 4.174 / 5.24 |
-| RING | 32.880 | 28.776 | **18.704** | 31.015 / 33.33 | 24.721 / 26.48 |
-| COMPLEX | 38.791 | 34.364 | 33.495 | 72.234 / 76.92 | 56.036 / 58.82 |
-| IMAGE | 34.828 | 30.359 | 27.810 | 27.119 / 28.57 | **22.489 / 23.81** |
+| BAR | 5.942 | 1.320 | **1.30**（shadow版） | 10.070 / 11.71 | 4.174 / 5.24 |
+| RING | 32.880 | 28.776 | **16.71**（直推版） | 31.015 / 33.33 | 24.721 / 26.48 |
+| COMPLEX | 38.791 | 34.364 | **25.27**（直推版） | 72.234 / 76.92 | 56.036 / 58.82 |
+| IMAGE | 34.828 | 30.359 | **16.46**（续修+直推） | 27.119 / 28.57 | 22.489 / 23.81 |
 
-图表版（app 取稳态壁钟，MON 周期见上表）：[core-vs-app-four-page.svg](core-vs-app-four-page.svg)
+图表版（app 取稳态壁钟，MON 周期见上表）：[core-vs-app-four-page.svg](core-vs-app-four-page.svg)（core 最佳形态 vs app）；直推前快照（badge 合并版，IMAGE 24.23 ms）：[core-vs-app-four-page-pre-directpush.svg](core-vs-app-four-page-pre-directpush.svg)；分组对比（shadow vs 直推 vs app fast 壁钟）：[core-vs-app-shadow-vs-direct.svg](core-vs-app-shadow-vs-direct.svg)。
 
 app BAR frame 档（64 KiB）：壁钟 6.137 ms / MON 7.54 ms（core 同档 2.845 ms），介于 plain 与 fast 之间，形态与两档一致，不单列。
+2026-12-20 追加修正（core fast+opt 列数值来源）：core surface 删除 S3 shadow diff-skip、改直推 mirui 脏区 rect（app surface 本无 shadow）——IMAGE 24.23→16.46、COMPLEX 33.50→25.27、RING 18.70→16.71、BAR 1.31→1.47 ms，PSRAM 减 259 KiB。后续按页最佳分流为编译期二选一：`flush-shadow` 构建（`boot-bar` 测试）纯 shadow 扫描（1.302 ms），其余构建纯直推；运行时混合开关（面积阈值/按页旗标/拆分函数运行时选择，六变体）BAR 测得 1.62–1.76 ms，双路径二进制布局回退，已弃。机制见 [perpage 文档](mirui-core-perpage-optimization.md)「flush 直推」一节；本文其余解读已按最佳形态数值更新。
 
 ## 栈内 IRAM 收益（plain → fast）
 
@@ -35,10 +36,10 @@ app BAR frame 档（64 KiB）：壁钟 6.137 ms / MON 7.54 ms（core 同档 2.84
 
 ## 逐页解读（最佳形态对最佳形态：core fast+opt vs app fast）
 
-- **BAR：core 快约 3–4 倍**（1.31 ms 对 app 壁钟 4.17 / MON 5.24 ms）。app 的剩余成本是保留树的结构性工作（fast 档 input 712 + layout 483 + seed 114 µs 的每帧全树走查），代码位置优化到顶也无法消除；core 单视图没有这笔账。反过来在需要真实保留树语义（布局、绑定、嵌套）时 app 是唯一选项，代价即此。
-- **RING：core 优化后反超约 1.3 倍**（18.70 对 24.72 壁钟 / 26.48 MON）。但注意起点：app 的 `QuadrantRing` 本来就是分段绘制（plain 壁钟 31.0 ms 已与 core plain 32.9 ms presented 大致打平），core 是靠本轮象限拆分（28.78→18.70）才追上并超过。两栈 ring 的 flush 都纹丝不动（app 6.4 ms 两档一致）：大 dirty bbox 的影子扫描+拷贝在数据侧，IRAM 碰不到。
-- **COMPLEX：core 快约 1.7 倍**（33.50 对 56.04 壁钟）。app complex 的 layout+render 两段占壁钟约 75%（plain 24.2+30.9 ms），32 个 spark 绑定每 tick 全量求值+重排是结构成本；core 单视图手绘绕开了布局/绑定机器。app 的 72.2 ms plain 已比 12-19 的 144 ms（旧库口径）减半（D2 存储句柄等库侧修复），差距主要剩在框架形态而非实现细节。样本提醒：app complex 16 s 仅 7–9 个 PHASE 窗，稳态子集 3–5 窗，读数不确定度数毫秒级。
-- **IMAGE：app 反超约 1.2 倍**（fast 壁钟 22.49 / MON 23.81 对 core 27.81 presented）。app 的 `FrameArt` 从一开始就是紧致单 Blit + PSRAM 缓存的优化形态，plain（27.1 ms 壁钟）已打平 core 本轮优化后的 27.8 ms。两栈此页都是 flush bound（app flush 11.6–11.9 ms 约占壁钟一半，为 101 KiB/帧 QSPI 写入的硬地板），后续杠杆在传输侧（DMA/分块）不在取指或重绘。
+- **BAR：core 快约 3 倍**（shadow 版 1.30 ms 对 app 壁钟 4.17 / MON 5.24 ms；直推版 1.47 ms）。小脏区的 bbox 收缩是 shadow 扫描唯一跑赢的场景，故 `boot-bar` 构建经 cfg `flush-shadow` 纯扫描（编译期折叠直推分支）；运行时混合开关六变体测得 1.62–1.76 ms（双路径二进制布局回退；拆分函数+cfg 选择同代码可达 1.304）已弃。app 的剩余成本是保留树的结构性工作（fast 档 input 712 + layout 483 + seed 114 µs 的每帧全树走查），代码位置优化到顶也无法消除；core 单视图没有这笔账。
+- **RING：core 优化后反超约 1.5 倍**（16.71 对 24.72 壁钟 / 26.48 MON）。app 的 `QuadrantRing` 本来就是分段绘制（plain 31.0 ms 已与 core plain 32.9 ms 大致打平），core 靠象限拆分（28.78→18.70）追上、再靠 flush 直推（→16.71）拉开。flush 对比：app 6.4 ms 两档一致（无 shadow，纯搬运）；core 删除 shadow 前 ring 的扫描+拷贝在大 bbox 上白付约 2 ms。
+- **COMPLEX：core 快约 2.2 倍**（25.27 对 56.04 壁钟）。app complex 的 layout+render 两段占壁钟约 75%（plain 24.2+30.9 ms），32 个 spark 绑定每 tick 全量求值+重排是结构成本；core 单视图手绘绕开了布局/绑定机器。app 的 72.2 ms plain 已比 12-19 的 144 ms（旧库口径）减半（D2 存储句柄等库侧修复），差距主要剩在框架形态而非实现细节。样本提醒：app complex 16 s 仅 7–9 个 PHASE 窗，稳态子集 3–5 窗，读数不确定度数毫秒级。
+- **IMAGE：core 直推后反超**。app 的 `FrameArt` 是紧致单 Blit + PSRAM 缓存的优化形态，plain（27.1 ms 壁钟）曾打平 core 逐页优化后的 27.81 ms；core 续修区域重放与 badge 合并后 24.23 ms，再删 surface 的 shadow diff-skip 改直推后 **16.46 ms**，反超 app 壁钟 22.49 / MON 23.81 约 6–7 ms。blit 路径两栈同构已证（同 `blit_1to1_565sw_to_565sw` 快路径），差距全在 flush：core 独有 shadow 在 101 KiB 大帧上 memcmp+拷贝白付 ~7.9 ms（`FLUSH_MS chunks=scanned` 全量推送），app surface 从无 shadow。直推后两栈同为 QSPI 写段地板（core 写段 5 ms）。
 
 ## 分段速览（app，µs/帧，稳态子集均值）
 
@@ -55,12 +56,12 @@ app BAR frame 档（64 KiB）：壁钟 6.137 ms / MON 7.54 ms（core 同档 2.84
 
 | 场景 | 更优形态 | 关键数 |
 | --- | --- | --- |
-| 轻量高频小脏区（BAR 类） | core（单视图） | 1.31 ms vs app 4.17 ms 壁钟 |
-| 分段小图元更新（RING 类） | 两栈可打平，优化后 core 略优 | 18.70 vs 24.72 ms |
-| 节点数膨胀的整页动画（COMPLEX 类） | core（绕开布局/绑定） | 33.50 vs 56.04 ms |
-| 大图整帧 blit（IMAGE 类） | app（FrameArt 已是紧致形态） | 22.49 vs 27.81 ms |
+| 轻量高频小脏区（BAR 类） | core（单视图；shadow 版最佳） | 1.30 ms vs app 4.17 ms 壁钟 |
+| 分段小图元更新（RING 类） | core（优化后） | 16.71 vs 24.72 ms |
+| 节点数膨胀的整页动画（COMPLEX 类） | core（绕开布局/绑定） | 25.27 vs 56.04 ms |
+| 大图整帧 blit（IMAGE 类） | core（直推后；曾因 shadow 落后） | 16.46 vs 22.49 ms |
 
-一句话：**速度差主要来自页面实现形态（单视图手绘 vs 保留树），不来自 mirui 库本身**——同一库上，app 的 RING/IMAGE 因实现一开始就分段/紧致而占优，BAR/COMPLEX 因保留树固定成本与绑定求值而落后；IRAM 分档两栈同法同效（轻页 −59~−78%，重页 −11~−22%）。若要继续压 app 侧，杠杆依次是：复杂页改 paint-only 自绘组件（绕开 layout/bind 机器）、ring/image 的 flush 数据路径（DMA/脏矩形传输）、core 已证的逐页重绘粒度拆分。
+一句话：**速度差主要来自页面实现形态（单视图手绘 vs 保留树）与 surface flush 策略，不来自 mirui 库本身**——同一库上，app 的 RING 因实现一开始就分段而占优至 core 象限拆分、IMAGE 因 core 独有 shadow 开销曾落后（直推删除后 core 反超），BAR/COMPLEX 因保留树固定成本与绑定求值而落后；IRAM 分档两栈同法同效（轻页 −59~−78%，重页 −11~−22%）。若要继续压 app 侧，杠杆依次是：复杂页改 paint-only 自绘组件（绕开 layout/bind 机器）、ring/image 的 flush 数据路径（DMA/脏矩形传输）、core 已证的逐页重绘粒度拆分。
 
 ## 涉及文件与复现
 

@@ -40,7 +40,7 @@
   <g font-size="13" fill="var(--fg)">
     <text x="208" y="107">5.94</text>
     <text x="168" y="126">1.32</text>
-    <text x="167" y="145">1.31</text>
+    <text x="167" y="145">1.30</text>
     <text x="244" y="164">10.07</text>
     <text x="193" y="183">4.17</text>
   </g>
@@ -49,13 +49,13 @@
   <text x="136" y="263" font-size="17" font-weight="700" fill="var(--fg)" text-anchor="end">RING</text>
   <rect x="150" y="208" width="288" height="15" rx="3" fill="var(--c1)" fill-opacity="0.4"/>
   <rect x="150" y="227" width="252" height="15" rx="3" fill="var(--c1)" fill-opacity="0.7"/>
-  <rect x="150" y="246" width="164" height="15" rx="3" fill="var(--c1)"/>
+  <rect x="150" y="246" width="146" height="15" rx="3" fill="var(--c1)"/>
   <rect x="150" y="265" width="271" height="15" rx="3" fill="var(--c2)" fill-opacity="0.45"/>
   <rect x="150" y="284" width="216" height="15" rx="3" fill="var(--c2)"/>
   <g font-size="13" fill="var(--fg)">
     <text x="444" y="220">32.88</text>
     <text x="408" y="239">28.78</text>
-    <text x="320" y="258">18.70</text>
+    <text x="302" y="258">16.71</text>
     <text x="427" y="277">31.02</text>
     <text x="372" y="296">24.72</text>
   </g>
@@ -64,13 +64,13 @@
   <text x="136" y="376" font-size="17" font-weight="700" fill="var(--fg)" text-anchor="end">COMPLEX</text>
   <rect x="150" y="321" width="339" height="15" rx="3" fill="var(--c1)" fill-opacity="0.4"/>
   <rect x="150" y="340" width="301" height="15" rx="3" fill="var(--c1)" fill-opacity="0.7"/>
-  <rect x="150" y="359" width="293" height="15" rx="3" fill="var(--c1)"/>
+  <rect x="150" y="359" width="221" height="15" rx="3" fill="var(--c1)"/>
   <rect x="150" y="378" width="632" height="15" rx="3" fill="var(--c2)" fill-opacity="0.45"/>
   <rect x="150" y="397" width="490" height="15" rx="3" fill="var(--c2)"/>
   <g font-size="13" fill="var(--fg)">
     <text x="495" y="333">38.79</text>
     <text x="457" y="352">34.36</text>
-    <text x="449" y="371">33.50</text>
+    <text x="377" y="371">25.27</text>
     <text x="788" y="390">72.23</text>
     <text x="646" y="409">56.04</text>
   </g>
@@ -79,17 +79,17 @@
   <text x="136" y="489" font-size="17" font-weight="700" fill="var(--fg)" text-anchor="end">IMAGE</text>
   <rect x="150" y="434" width="305" height="15" rx="3" fill="var(--c1)" fill-opacity="0.4"/>
   <rect x="150" y="453" width="266" height="15" rx="3" fill="var(--c1)" fill-opacity="0.7"/>
-  <rect x="150" y="472" width="243" height="15" rx="3" fill="var(--c1)"/>
+  <rect x="150" y="472" width="144" height="15" rx="3" fill="var(--c1)"/>
   <rect x="150" y="491" width="237" height="15" rx="3" fill="var(--c2)" fill-opacity="0.45"/>
   <rect x="150" y="510" width="197" height="15" rx="3" fill="var(--c2)"/>
   <g font-size="13" fill="var(--fg)">
     <text x="461" y="446">34.83</text>
     <text x="422" y="465">30.36</text>
-    <text x="399" y="484">27.81</text>
+    <text x="300" y="484">16.46</text>
     <text x="393" y="503">27.12</text>
     <text x="353" y="522">22.49</text>
   </g>
 
-  <text x="150" y="578" font-size="12.5" fill="var(--muted)">读法：BAR 为轻页（1–10 ms），其余三页 18–72 ms，线性轴下 BAR 条较短，数值见条尾；app 采用稳态壁钟，与 core 呈现间隔跨栈只作方向参考。</text>
+  <text x="150" y="578" font-size="12.5" fill="var(--muted)">读法：BAR 为轻页（1–10 ms），其余三页 16–72 ms，线性轴下 BAR 条较短，数值见条尾；app 采用稳态壁钟，与 core 呈现间隔跨栈只作方向参考。</text>
   <text x="150" y="598" font-size="12.5" fill="var(--muted)">app 的 MON 含刷新周期（plain/fast）：BAR 11.71/5.24 · RING 33.33/26.48 · COMPLEX 76.92/58.82 · IMAGE 28.57/23.81 ms，详见文档主表。</text>
 </svg>
