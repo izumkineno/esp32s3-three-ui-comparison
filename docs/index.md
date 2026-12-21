@@ -12,6 +12,7 @@
 | [fps-optimization-mirui-slint.md](fps-optimization-mirui-slint.md) | 帧率优化记录：条形基准下 mirui（paint-only 条带、TP_INT 门控、脏矩形增量推送）与 Slint（`[SPHASE]` 分阶段分布）的过程、实测结果与未实施候选 | 复盘帧率结论、重启环形或 DMA/Slint 免布局改造时 |
 | [mirui-frame-timing.md](mirui-frame-timing.md) | mirui 单帧耗时图与 mirui-core BAR 实测：遍历计数、指标刷新、Flash 运行时频率与 IRAM 代码位置对照 | 区分稳态帧与周期性卡顿、评估取指开销和片内空间代价时 |
 | [mirui-heap-research.md](mirui-heap-research.md) | mirui 运行时 HEAP 占用调研：整树四页全常驻（约 100 实体）下 99/100 KiB 稳态内部堆的成分探针与产品页裁剪方向 | 排查 retained app 堆用量、或规划产品固件裁页降堆时 |
+| [mirui-core-heap-reduction-research.md](mirui-core-heap-reduction-research.md) | mirui-core 内部堆 97/100 KiB 降低路径调研：常驻树记账、库侧容量只增不减机制、分档杠杆（应用层拼拆/fork 预留/仅扩余量）与探针实验设计 | 续压 core heap、评估按页 despawn 或 fork mirui 预留 API 时 |
 | [eg-iram-tiers.md](eg-iram-tiers.md) | eg（embedded-graphics）栈 IRAM 分档实测：mirui-iram 同法移植的落点、分档内容、段大小与板上 A/B（稳态无收益的结论与原因） | 在 eg 栈重试代码放置优化、或评估取指开销是否值得搬 IRAM 时 |
 | [slint-iram-tiers.md](slint-iram-tiers.md) | Slint 栈 IRAM 分档实测：mirui-iram 同法移植的落点、分档、段大小与板上 A/B（周期腰斩 3.483→1.83 ms、`internal` 取指瓶颈） | 在 Slint 栈评估代码放置优化、或对比三栈取指成本结构时 |
 | [mirui-app-iram-tiers.md](mirui-app-iram-tiers.md) | mirui-app（retained 大树）执行 core 优化方案的尝试清单与 IRAM 分档实测：diag 壁钟 10.07→4.17 ms、与 mirui-core 对比、绑定税/DMA 未移植项 | 在 retained app 上续做优化、或对比大小树取指成本时 |
@@ -23,6 +24,7 @@
 | [three-ui-framework-comparison-report.md](three-ui-framework-comparison-report.md) | 三套 UI 框架综合对比与选型报告：汇总条形/复杂/图片页实测，比较性能、内存、体积、开发体验、工具链风险，给出场景选型与优化优先级 | 做 UI 框架选型、架构评审、向他人解释三套框架优劣时 |
 | [ui1-benchmark.md](ui1-benchmark.md) | ui1 core-only mirui 四页（bar/ring/complex/image）复测基准：diag 口径 FPS/阶段/热点 span、clean 锚点、eg 对照基线与初步差距 | 做 ui1 vs eg 对比、查 core-only 各页瓶颈时 |
 | [lvgl-four-page-benchmark.md](lvgl-four-page-benchmark.md) | LVGL（oxivgl 0.9.2/LVGL 9.5.0）四页测试固件：Rust 绑定选型、xtensa-gcc 构建路线、四页实现映射、三处失效粒度缺陷（bar 钳位双峰、LV_INV_BUF_SIZE 溢出整屏失效、RING 整环失效）与修复后四页实测对比 | 新建 LVGL 栈、复查 LVGL 失效粒度问题、或对比五栈四页性能时 |
+| [lvgl-iram-tiers.md](lvgl-iram-tiers.md) | LVGL 栈 IRAM 分档实测：C 符号名 pattern 直配 `.text.<func>`、三档 payload（10,098/49,442/87,513 B）、BAR 阶梯 1.892→1.645 ms 与四页 plain→fast（RING 零收益）对照图 | 在 LVGL 栈评估 IRAM 放置收益、或对比各栈取指成本结构时 |
 
 ## 推荐阅读顺序
 

@@ -38,6 +38,26 @@ fn used_kib(total: u32, cap: esp_alloc::MemoryCapability) -> u32 {
     total.saturating_sub(free) / 1024
 }
 
+/// Diagnostic snapshot dump (`walk-probe` only): ECS storage
+/// accounting + text residency + drained walk counters, via mirui's
+/// diagnostics API. Allocation is diagnostic-only.
+#[cfg(feature = "walk-probe")]
+fn print_diagnostics<B: mirui::surface::Surface>(
+    app: &mirui::app::App<B>,
+    tag: &str,
+    heap_internal_total: u32,
+) {
+    let snap = app.diagnostics_snapshot();
+    let mut buf = alloc::string::String::new();
+    let _ = snap.format(&mut buf);
+    esp_println::println!(
+        "[UI1] {} heap_used={} KiB\n{}",
+        tag,
+        used_kib(heap_internal_total, esp_alloc::MemoryCapability::Internal),
+        buf.trim_end()
+    );
+}
+
 /// Walk-probe accumulator (`walk-probe` feature only): phase-ns sums
 /// plus exact `WalkProbeStats` counter sums over the counted frames.
 /// Printed once as a single `[WALK]` line; never used otherwise.
@@ -129,6 +149,8 @@ async fn main(_spawner: Spawner) -> ! {
         used_kib(heap_internal_total, esp_alloc::MemoryCapability::Internal),
         used_kib(psram_total, esp_alloc::MemoryCapability::External),
     );
+    #[cfg(feature = "walk-probe")]
+    print_diagnostics(&app, "diag(built)", heap_internal_total);
     // Walk probe (diagnostic-only, `walk-probe` feature): request
     // phase timings, boot straight to the BAR page (one advance:
     // dashboard -> BAR), then aggregate 30 steady-state Presented
@@ -191,6 +213,7 @@ async fn main(_spawner: Spawner) -> ! {
                         // so the 30 counted frames are steady-state
                         // BAR animation frames only.
                         walk_warmed = true;
+                        print_diagnostics(&app, "diag(first-frame)", heap_internal_total);
                     } else {
                         if let Some(timings) =
                             app.world.resource::<mirui::ecs::FrameTimings>()

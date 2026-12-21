@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 540" font-family="system-ui, sans-serif">
+  <text x="20" y="32" font-size="17" font-weight="600" fill="var(--fg)">LVGL IRAM tiers — ESP32-S3 (DIO80), device-port frame period</text>
+  <text x="20" y="52" font-size="12" fill="var(--muted)">[LVPHASE] 60-frame windows, first window trimmed · boot-bar ladder + four-page plain vs fast · 2026-12-21</text>
+
+  <text x="20" y="84" font-size="13" font-weight="600" fill="var(--fg)">A · BAR ladder: plain → base → frame → fast</text>
+
+  <!-- BAR ladder rows: x0=158, 160px/ms, render/flush/gap stacked -->
+  <text x="150" y="117" font-size="13" text-anchor="end" fill="var(--fg)">plain</text>
+  <text x="150" y="131" font-size="11" text-anchor="end" fill="var(--muted)">0 B</text>
+  <rect x="158" y="100" width="129" height="26" fill="var(--c1)"/>
+  <rect x="287" y="100" width="163" height="26" fill="var(--c2)"/>
+  <rect x="450" y="100" width="11" height="26" fill="var(--border)"/>
+  <text x="469" y="117" font-size="13" fill="var(--fg)">1.892 ms</text>
+
+  <text x="150" y="163" font-size="13" text-anchor="end" fill="var(--fg)">base</text>
+  <text x="150" y="177" font-size="11" text-anchor="end" fill="var(--muted)">10,098 B</text>
+  <rect x="158" y="146" width="120" height="26" fill="var(--c1)"/>
+  <rect x="278" y="146" width="161" height="26" fill="var(--c2)"/>
+  <rect x="439" y="146" width="9" height="26" fill="var(--border)"/>
+  <text x="456" y="163" font-size="13" fill="var(--fg)">1.816 ms <tspan fill="var(--success)">(−4.0%)</tspan></text>
+
+  <text x="150" y="209" font-size="13" text-anchor="end" fill="var(--fg)">frame</text>
+  <text x="150" y="223" font-size="11" text-anchor="end" fill="var(--muted)">49,442 B</text>
+  <rect x="158" y="192" width="100" height="26" fill="var(--c1)"/>
+  <rect x="258" y="192" width="159" height="26" fill="var(--c2)"/>
+  <rect x="417" y="192" width="5" height="26" fill="var(--border)"/>
+  <text x="430" y="209" font-size="13" fill="var(--fg)">1.651 ms <tspan fill="var(--success)">(−12.7%)</tspan></text>
+
+  <text x="150" y="255" font-size="13" text-anchor="end" fill="var(--fg)">fast</text>
+  <text x="150" y="269" font-size="11" text-anchor="end" fill="var(--muted)">87,513 B</text>
+  <rect x="158" y="238" width="99" height="26" fill="var(--c1)"/>
+  <rect x="257" y="238" width="159" height="26" fill="var(--c2)"/>
+  <rect x="416" y="238" width="5" height="26" fill="var(--border)"/>
+  <text x="429" y="255" font-size="13" fill="var(--fg)">1.645 ms <tspan fill="var(--success)">(−13.0%)</tspan></text>
+
+  <!-- Panel A axis + legend -->
+  <g font-size="11" fill="var(--muted)" text-anchor="middle">
+    <text x="158" y="282">0</text><text x="238" y="282">0.5</text><text x="318" y="282">1.0</text><text x="398" y="282">1.5</text><text x="478" y="282">2.0 ms</text>
+  </g>
+  <rect x="158" y="296" width="12" height="12" fill="var(--c1)"/><text x="174" y="306" font-size="12" fill="var(--fg)">render</text>
+  <rect x="226" y="296" width="12" height="12" fill="var(--c2)"/><text x="242" y="306" font-size="12" fill="var(--fg)">flush (sync SPI)</text>
+  <rect x="342" y="296" width="12" height="12" fill="var(--border)"/><text x="358" y="306" font-size="12" fill="var(--fg)">gap</text>
+
+  <line x1="560" y1="78" x2="560" y2="340" stroke="var(--border)" stroke-width="1"/>
+
+  <text x="576" y="84" font-size="13" font-weight="600" fill="var(--fg)">B · Four pages: plain vs lvgl-iram-fast</text>
+  <rect x="576" y="94" width="12" height="12" fill="var(--c3)"/><text x="592" y="104" font-size="12" fill="var(--fg)">plain</text>
+  <rect x="636" y="94" width="12" height="12" fill="var(--c1)"/><text x="652" y="104" font-size="12" fill="var(--fg)">fast</text>
+
+  <!-- Panel B groups: bars x0=770, 7.6px/ms -->
+  <text x="576" y="138" font-size="13" font-weight="600" fill="var(--fg)">BAR</text>
+  <text x="576" y="154" font-size="11" fill="var(--muted)">1.892 → 1.645 ms <tspan fill="var(--success)">−13.0%</tspan></text>
+  <rect x="770" y="126" width="14" height="12" fill="var(--c3)"/>
+  <rect x="770" y="140" width="13" height="12" fill="var(--c1)"/>
+
+  <text x="576" y="198" font-size="13" font-weight="600" fill="var(--fg)">RING</text>
+  <text x="576" y="214" font-size="11" fill="var(--muted)">15.720 → 15.721 ms <tspan fill="var(--warning)">±0.0%</tspan></text>
+  <rect x="770" y="186" width="119" height="12" fill="var(--c3)"/>
+  <rect x="770" y="200" width="119" height="12" fill="var(--c1)"/>
+
+  <text x="576" y="258" font-size="13" font-weight="600" fill="var(--fg)">COMPLEX</text>
+  <text x="576" y="274" font-size="11" fill="var(--muted)">19.303 → 17.668 ms <tspan fill="var(--success)">−8.5%</tspan></text>
+  <rect x="770" y="246" width="147" height="12" fill="var(--c3)"/>
+  <rect x="770" y="260" width="134" height="12" fill="var(--c1)"/>
+
+  <text x="576" y="318" font-size="13" font-weight="600" fill="var(--fg)">IMAGE</text>
+  <text x="576" y="334" font-size="11" fill="var(--muted)">27.553 → 24.058 ms <tspan fill="var(--success)">−12.7%</tspan></text>
+  <rect x="770" y="306" width="209" height="12" fill="var(--c3)"/>
+  <rect x="770" y="320" width="183" height="12" fill="var(--c1)"/>
+
+  <g font-size="11" fill="var(--muted)" text-anchor="middle">
+    <text x="770" y="356">0</text><text x="846" y="356">10</text><text x="922" y="356">20 ms</text>
+  </g>
+
+  <line x1="20" y1="380" x2="980" y2="380" stroke="var(--border)" stroke-width="1"/>
+  <text x="20" y="406" font-size="12" fill="var(--muted)">Payload (cumulative, incl. literal pools): base 10,098 B / frame 49,442 B / fast 87,513 B — budgets 24/64/104 KiB; fast .stack 138,280 B (≥96 KiB assert).</text>
+  <text x="20" y="428" font-size="12" fill="var(--muted)">Flush is synchronous SPI (BAR 7,168 B/frame) and placement-invariant; all gain is in render (BAR 806 → 621 µs). RING arc path is compute-bound: zero gain.</text>
+  <text x="20" y="450" font-size="12" fill="var(--muted)">Tiers lvgl-iram / -frame / -fast, patterns in targets/esp32s3-lvgl/build.rs. C symbols match .text.&lt;func&gt; directly (oxivgl-sys -ffunction-sections).</text>
+  <text x="20" y="472" font-size="12" fill="var(--muted)">Logs: .omc/logs/lvgliram-{plain,base,frame,fast}-bootbar.log, lvgliram-{ring,complex,image}-{plain,fast}.log · zero PANIC.</text>
+</svg>
