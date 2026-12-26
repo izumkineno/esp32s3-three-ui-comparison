@@ -1,31 +1,84 @@
-# wsesp32-rs
+# ESP32-S3 Five-Firmware UI Comparison
 
-ESP32-S3 (Waveshare ESP32-S3-Touch-LCD-1.85C) system-resource-monitor
-demo built on [mirui](https://mirui.rs): one shared, HAL-free UI crate
-(`app/`) driven by a firmware target (`targets/esp32s3/`) and a desktop
-SDL smoke target (`targets/desktop/`). The screen shows CPU0/CPU1,
-HEAP, PSRAM, FLASH and UPTIME, refreshed once per second from the same
-snapshot that is logged to serial as one `MON ...` line.
+One board — Waveshare ESP32-S3-Touch-LCD-1.85C (ESP32-S3R8, ST77916
+360×360 QSPI panel, CST816S touch) — running a system-resource-monitor
+demo (CPU0/CPU1, HEAP, PSRAM, FLASH, UPTIME, 1 Hz from one
+`MonitorSnapshot`, also logged to serial as one `MON ...` line),
+implemented in **four UI frameworks and five firmware forms**:
+
+| Firmware form | Stack | UI crate(s) | Target |
+| --- | --- | --- | --- |
+| mirui-retained | mirui (retained tree app) | `app/` | `targets/esp32s3/` |
+| mirui-core | mirui (core-only, single paint view) | `app-mirui-core/` | `targets/esp32s3-mirui-core/` |
+| Slint | Slint software renderer | `app-slint/` | `targets/esp32s3-slint/` |
+| eg | embedded-graphics | `app-eg/` | `targets/esp32s3-eg/` |
+| LVGL | LVGL 9.5 via oxivgl 0.9.2 | — (in-target `src/ui.rs`) | `targets/esp32s3-lvgl/` |
+
+Extra targets: `targets/esp32s3-egui/` (embedded-gui twin, not
+in the five-firmware chart), `targets/esp32s3-mini/` (minimal mirui
+shell), `targets/desktop/` (host SDL smoke, check-only without SDL2).
+
+All firmware forms share the same board bring-up and sampler where
+applicable, and the same four test pages — BAR (progress bar + big
+digits), RING (rotating lit segment; arc form on mirui/LVGL, 48-dot
+form on Slint/eg), COMPLEX (header + spark bars + metric rows + 16
+tiles), IMAGE (six 225×225 frames looping with a `1/6`..`6/6` badge) —
+inside a 256×230 frame at (52, 37), driven by the same ~1.6 s
+sawtooth animation. Page cycling and boot page differ per target
+(touch release edge cycles pages; `boot-bar|ring|complex|image[|dashboard]`
+features select the boot page). The comparison is between
+implementations and flush strategies, not the same page re-skinned.
+
+This repository is a public snapshot of the `wsesp32-rs` development
+tree at the five-firmware final-data point. Measurement write-ups
+live in [`docs/`](docs/index.md) (start at `docs/index.md`); the blog
+series (Chinese) covers the same ground:
+
+- [ESP32-S3 四种 UI 框架、五种固件形态帧性能系统总结](https://izumkineno.github.io/my-blog/posts/esp32s3-five-firmware-frame-performance/) — five-firmware summary, timing calibres, attribution
+- [ESP32-S3 三套 Rust UI 固件上板测试记录](https://izumkineno.github.io/my-blog/posts/esp32s3-three-ui-benchmark/) — three-stack baseline
+- [ESP32-S3 四套 Rust UI 固件 bar 页帧率优化复盘](https://izumkineno.github.io/my-blog/posts/esp32s3-ui-bar-fps-optimization/) — pacing recipe
+- [ESP32-S3 帧优化一日复盘](https://izumkineno.github.io/my-blog/posts/esp32s3-iram-optimization-2026-12-20/) — IRAM tiers
+- [给 AI 足够上下文，能把 Slint 搬到 ESP32 上吗？](https://izumkineno.github.io/my-blog/posts/ai-context-esp32-slint/) — Slint bring-up
 
 The `mirui` checkout is a sibling of this repo (`../mirui`, i.e.
-`E:/Code/ESP32/mirui` on this machine); the single
+`E:/Code/ESP32/mirui` on the author's machine); the single
 `[workspace.dependencies]` entry in the root `Cargo.toml` is the only
-place that path is named.
+place that path is named. Clone mirui next to this repo before
+building the mirui targets.
 
-Three decoupled UI backends share the same board bring-up, sampler and
-screen content: the original `mirui` UI (`app/` + `targets/esp32s3/`),
-the Slint twin (`app-slint/` + `targets/esp32s3-slint/`), and an
-`embedded-graphics` UI (`app-eg/` + `targets/esp32s3-eg/`). All three
-boot straight into the looping image test page (six 225×225 frames at
-absolute `(67, 39)` with a `1/6`..`6/6` frame-number badge at `(71, 43)`);
-the left bottom button cycles bar → ring →
-complex → image → bar test pages and the right button switches to the
-dashboard (or back to the test pages). Measured image-page results:
-[docs/three-ui-image-benchmark.md](docs/three-ui-image-benchmark.md);
-cross-framework comparison and selection report:
-[docs/three-ui-framework-comparison-report.md](docs/three-ui-framework-comparison-report.md).
+## Measured four-page results (final values, ms)
+
+Calibres differ per column: mirui-core = host-timestamped presented
+interval (incl. 1 Hz refresh), mirui-retained = diag wall clock,
+Slint/eg/LVGL = device frame period. Cross-stack ratios are
+order-of-magnitude only; same-calibre before/after ratios are the
+valid comparisons. Slint/eg COMPLEX/IMAGE carry `*`: historical
+three-stack values, not current fast tiers. Full attribution:
+[`docs/five-firmware-four-page.svg`](docs/five-firmware-four-page.svg)
+and the blog summary above.
+
+| Page | mirui-core | mirui-retained (fast) | Slint (fast) | eg (fast) | LVGL |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BAR | 1.30 | 4.174 | 1.83 | 3.41 | 1.88 |
+| RING | 16.71 | 24.721 | 31.14 | 22.36 | 15.7 |
+| COMPLEX | 25.27 | 56.036 | 53.6* | 45.1* | 18.7 |
+| IMAGE | 16.46 | 22.489 | 49.36* | 33.66* | 27.4 |
+
+Per-stack IRAM placement tiers (24/64/104 KiB cumulative budgets via
+the esp-hal rwtext hook; feature names differ): mirui-core and
+mirui-retained `mirui-iram[-frame|-fast]`, Slint
+`slint-iram[-frame|-fast]`, eg `eg-iram[-frame|-fast]`
+(`docs/{mirui-app,slint,eg}-iram-tiers.md`,
+`docs/mirui-frame-timing.md`). LVGL `lvgl-iram` tiers were measured
+in the development tree after this snapshot (BAR 1.892 → 1.645 ms);
+the LVGL column above is the pre-tier four-page firmware.
 
 ## Build commands (verbatim)
+
+Prerequisites: esp rustup toolchain (`xtensa-esp32s3-none-elf`),
+`espflash`, sibling `../mirui` checkout (mirui targets), network on
+first LVGL build (oxivgl-sys downloads and SHA-256-checks the LVGL
+9.5.0 tarball; its build step also needs `python -m pip install pypng`).
 
 Host check (app + desktop; desktop is check-only here — linking needs
 SDL2):
@@ -43,18 +96,34 @@ cargo test -p wsesp32-app-eg
 ```
 
 Firmware build — **must** run inside the target directory, because
-`targets/esp32s3/.cargo/config.toml` selects the Xtensa target and the
+each target's `.cargo/config.toml` selects the Xtensa target and the
 `espflash` runner. A root-level `cargo build` targets the host and
-fails cryptically for the esp32s3 workspace member:
+fails cryptically for the esp32s3 workspace members:
 
 ```
-cd targets/esp32s3 && cargo build
-cd targets/esp32s3-slint && cargo build
-cd targets/esp32s3-eg && cargo build
+cd targets/esp32s3           && cargo build --release
+cd targets/esp32s3-mirui-core && cargo build --release
+cd targets/esp32s3-slint     && cargo build --release
+cd targets/esp32s3-eg        && cargo build --release
+cd targets/esp32s3-egui      && cargo build --release
+cd targets/esp32s3-lvgl      && cargo build --release
 ```
 
-Switch between the three firmwares on COM3 with
-`scripts/flash-switch.ps1 mirui|slint|eg`.
+Boot page and IRAM tiers are cargo features, e.g.
+`cargo build --release --features boot-bar,mirui-iram-fast`
+(feature names per target: see the matrix above and each
+`Cargo.toml`). Still featureless = default boot page (BAR for
+mirui-core/LVGL, IMAGE for retained/Slint/eg).
+
+Flashing (DIO80; the board's QIO flash loops in the watchdog):
+
+```
+espflash flash -p COM3 --flash-size 16mb --flash-mode dio --flash-freq 80mhz <target>/../../target/xtensa-esp32s3-none-elf/release/<elf>
+```
+
+Switch between the original three firmwares on COM3 with
+`scripts/flash-switch.ps1 mirui|slint|eg` (mirui-core, egui and LVGL
+are flashed directly with the command above).
 
 Formatting gate:
 
@@ -66,14 +135,17 @@ cargo fmt --all -- --check
 
 | Path | What |
 | --- | --- |
-| `app/src/lib.rs`, `model.rs`, `ui.rs` | Shared UI: `#![no_std]`, depends only on mirui, no HAL/Embassy types. `MonitorSnapshot` (plain `Copy`) is the single truth for screen and serial; `install` composes the dashboard, registers the paint-only image-frame view (`FrameArt`, 1:1 `DrawCommand::Blit` plus the `1/6..6/6` badge drawn as 5×7 bitmap `Fill` runs so label updates never trigger text layout), and boot-loads the six raw frames into a PSRAM `FrameCache` resource for PSRAM-to-PSRAM RGB565Swapped blits. |
+| `app/src/lib.rs`, `model.rs`, `ui.rs` | Shared mirui-retained UI: `#![no_std]`, depends only on mirui, no HAL/Embassy types. `MonitorSnapshot` (plain `Copy`) is the single truth for screen and serial; `install` composes the dashboard, registers the paint-only image-frame view (`FrameArt`, 1:1 `DrawCommand::Blit` plus the `1/6..6/6` badge drawn as 5×7 bitmap `Fill` runs so label updates never trigger text layout), and boot-loads the six raw frames into a PSRAM `FrameCache` resource for PSRAM-to-PSRAM RGB565Swapped blits. |
+| `app-mirui-core/` | Core-only mirui demo: one paint-only component hand-draws dashboard + bar/ring/complex/image pages (5×7 bitmap glyphs, no retained showcase tree). |
 | `assets/frames_225_rgb565be.bin` | Six preconverted 225×225 RGB565 big-endian frames (`frames_225/frame_01..06.png`, 607,500 B) looped on the image test page. mirui and embedded-graphics embed this raw file and boot-load it into PSRAM (607,500 B; `FrameCache`); Slint embeds the six PNGs at build time as static RGB8 `@image-url` textures in flash. |
 | `app-slint/src/lib.rs`, `app-slint/ui/dashboard.slint` | Decoupled Slint twin UI: own `MonitorData`, `apply`, dashboard + bar/ring/complex/image test pages, one persistent `Image` whose source selects one of six compile-time static frames in flash (zero heap) plus a persistent `Rectangle`+`Text` `1/6..6/6` badge overlay; host-rendered integration test at `app-slint/tests/frame_page.rs`; firmware target `targets/esp32s3-slint/`. |
 | `app-eg/src/lib.rs` | Decoupled `embedded-graphics` UI: owns `MonitorData`/`Scene`/dirty rects, renders dashboard and bar/ring/complex FPS pages into an RGB565 framebuffer, and blits the image page directly into the framebuffer (row copies from a boot-loaded PSRAM `FrameCache`, with the flashed RGB565BE asset as fallback) plus the `1/6..6/6` `FONT_8X13` badge on `IMAGE_RECT` dirty updates; exposes button hit-testing. |
+| `targets/esp32s3-lvgl/src/{main,ui,lvgl_port,display}.rs` | LVGL (oxivgl) four-page + DASHBOARD firmware: PARTIAL double-buffer flush through the same ST77916 driver shape, `lv_conf.h` in `conf/` (RGB565, BUILTIN TLSF heap over a 512 KiB PSRAM pool). |
 | `targets/esp32s3-eg/src/main.rs` | ESP32-S3 firmware for the `embedded-graphics` UI: same board/sampler/MON log, one PSRAM RGB565 framebuffer flushed as dirty rectangles over the ST77916 QSPI panel. |
 | `targets/esp32s3-slint/src/main.rs` | ESP32-S3 Slint firmware: same board/sampler/MON log, row-buffer software renderer directly into `display::write_line` (no framebuffer). |
-| `targets/esp32s3/src/main.rs` | Firmware boot + `try_step` loop; panic handler; sampler spawn (same executor). |
-| `targets/esp32s3/src/board.rs` | Board bring-up: **only** place that selects pins by number; internal-first heaps then PSRAM, totals captured pre-framebuffer, `esp_rtos::start`, `BoardClockPlugin`, `board::FLASH_TOTAL_BYTES`, TCA9554 reset sequencing. Carries the size/flash change checklist. |
+| `targets/esp32s3-mirui-core/src/main.rs` | Core-only mirui firmware: boot + loop with `[UI1]` phase logging, `walk-probe` diagnostics, flush shadow/direct compile-time split. |
+| `targets/esp32s3/src/main.rs` | Retained firmware boot + `try_step` loop; panic handler; sampler spawn (same executor). |
+| `targets/esp32s3/src/board.rs` | Board bring-up: **only** place that selects pins by number; internal-first heaps then PSRAM, totals captured pre-framebuffer, `esp_rtos::start`, `BoardClockPlugin`, `board::FLASH_TOTAL_BYTES`, TCA9554 reset sequencing. Carries the size/flash change checklist. (Each target carries its own board copy.) |
 | `targets/esp32s3/src/display.rs` | ST77916 QSPI driver; `LCD_WIDTH`/`LCD_HEIGHT` are the single geometry source. ≤64 B `half_duplex_write` chunks, CS raised before any error propagates. |
 | `targets/esp32s3/src/touch.rs` | CST816S I2C touch; wire protocol + `map_touch_sample` mirui edge. `TOUCH_WIDTH`/`TOUCH_HEIGHT` derive from `display::LCD_*`. |
 | `targets/esp32s3/src/backlight.rs` | LEDC PWM backlight, 100/50/20 % tier cycle. |
@@ -114,12 +186,12 @@ cargo fmt --all -- --check
 ## Migration scenarios
 
 - **A. Same ESP32-S3 chip, same controllers, different board/pins** —
-  touch `targets/esp32s3/src/board.rs` only (pins, heap sizes, PSRAM
+  touch `board.rs` only (pins, heap sizes, PSRAM
   mode, reset sequencing). If panel size or flash part also differ,
   follow the size/flash checklist in the `board.rs` header
   (`display::LCD_*` is the geometry source; update
   `board::FLASH_TOTAL_BYTES` and the `--flash-size` runner string in
-  `targets/esp32s3/.cargo/config.toml`; mirror the desktop window
+  `.cargo/config.toml`; mirror the desktop window
   size). `app/` untouched.
 - **B. Same chip, different panel/touch controller** — `board.rs`
   (construction/reset), the driver file (`display.rs`/`touch.rs`),
@@ -137,24 +209,17 @@ cargo fmt --all -- --check
   Reusable as-is: all of `app/` plus the `map_touch_sample`
   semantics. Desktop target unchanged.
 
-## Hardware gates still owed
+## Verification status
 
-Compile gates (host check/test, Xtensa build, fmt) pass; nothing has
-been flashed for this stage, so the hardware gates remain open and
-must pass on real silicon before final acceptance:
+Every firmware in this snapshot was built, flashed and measured on
+the real board (COM3, DIO80, PSRAM 80 MHz); per-stack results,
+calibres and caveats are in `docs/*-benchmark.md` /
+`docs/*-iram-tiers.md` (index: [`docs/index.md`](docs/index.md)).
+Known unverified items (e.g. LVGL RGB565 byte order by code
+inspection, mirui-core ring-centre geometry) are called out in the
+five-firmware blog summary §5/§9 rather than silently assumed.
 
-- **V2** colour-bar / byte-order check (MADCTL BGR vs
-  `RGB565Swapped`<->`RGB565` fallbacks documented in `display.rs`).
-- **V3** MON cadence + same-source check: ≥60 s of `espflash --monitor`
-  output matching the screen within one tick, incl. the
-  `DEBUG_FORCE_BUSY` baseline-vs-load CPU procedure (core0 ≥ +20
-  points, core1 stays 0).
-- **V4/V5** tap interaction: PointerUp cycles backlight
-  100 %→50 %→20 % with one duty log line per tap (first tap included).
-- **V6** soak/tearing: ≥10 min run without stall or visible tearing
-  (1 Hz dashboard; TE pin intentionally unused).
-
-Flashing uses the runner configured in
-`targets/esp32s3/.cargo/config.toml` (`espflash flash --monitor
+Flashing uses the runner configured in each target's
+`.cargo/config.toml` (`espflash flash --monitor
 --flash-size 16mb`); do not change the flash size there without also
 updating `board::FLASH_TOTAL_BYTES` (see checklist above).
